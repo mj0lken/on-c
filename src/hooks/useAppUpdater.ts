@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Update } from '@tauri-apps/plugin-updater';
 
 const INITIAL_CHECK_DELAY_MS = 1_600;
-const PERIODIC_CHECK_INTERVAL_MS = 30 * 60 * 1_000;
-const MIN_FOCUS_RECHECK_MS = 5 * 60 * 1_000;
+const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1_000;
+const DUE_POLL_INTERVAL_MS = 30 * 60 * 1_000;
 const CHECK_TIMEOUT_MS = 15_000;
 const INSTALL_TIMEOUT_MS = 120_000;
 const MIN_MANUAL_CHECK_MS = 400;
@@ -189,18 +189,18 @@ export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppU
       void runUpdateCheck(false);
     }, INITIAL_CHECK_DELAY_MS);
 
-    const intervalTimer = window.setInterval(() => {
-      void runUpdateCheck(false);
-    }, PERIODIC_CHECK_INTERVAL_MS);
-
-    const handleOnline = () => {
-      void runUpdateCheck(false);
-    };
-    const handleFocusOrVisible = () => {
-      if (document.visibilityState === 'hidden') return;
-      if (Date.now() - lastCheckAtRef.current >= MIN_FOCUS_RECHECK_MS) {
+    // A failed check never stamps lastCheckAtRef, so it stays due and the next trigger retries.
+    const checkIfDue = () => {
+      if (Date.now() - lastCheckAtRef.current >= CHECK_INTERVAL_MS) {
         void runUpdateCheck(false);
       }
+    };
+    const intervalTimer = window.setInterval(checkIfDue, DUE_POLL_INTERVAL_MS);
+
+    const handleOnline = checkIfDue;
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      checkIfDue();
     };
     window.addEventListener('online', handleOnline);
     window.addEventListener('focus', handleFocusOrVisible);
