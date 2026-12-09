@@ -126,8 +126,7 @@ fn ensure_tray_icon(app: &AppHandle) -> tauri::Result<TrayIcon> {
     }
     let icon = build_tray_icon_image();
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
-        .icon_as_template(true)
+        .icon_templated(icon)
         .tooltip("on/c")
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
