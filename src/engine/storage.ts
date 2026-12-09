@@ -28,6 +28,15 @@ export interface SavedAppSize {
   height: number;
 }
 
+export const DEFAULT_ANSWER_COL_RATIO = 0.38;
+export const MIN_ANSWER_COL_RATIO = 0.22;
+export const MAX_ANSWER_COL_RATIO = 0.68;
+
+export function clampAnswerColRatio(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_ANSWER_COL_RATIO;
+  return Math.min(MAX_ANSWER_COL_RATIO, Math.max(MIN_ANSWER_COL_RATIO, value));
+}
+
 export const DEFAULT_SETTINGS: CalculatorSettings = {
   theme: 'dark',
   precision: 2,
@@ -35,6 +44,9 @@ export const DEFAULT_SETTINGS: CalculatorSettings = {
   angleUnit: 'deg',
   thousandsSeparator: 'space',
   fontSize: 'md',
+  fontWeight: 'thick',
+  fontDepth: true,
+  answerColRatio: DEFAULT_ANSWER_COL_RATIO,
   archiveRetentionDays: 30,
 };
 
@@ -42,7 +54,7 @@ export function createStarterTabs(): CalculatorTab[] {
   const shortCode = generateUniqueShortCode();
   const rows: SheetRow[] = [
     { id: 'r-1', text: '# Studio Trip' },
-    { id: 'r-2', text: '120 + 45 * 3', autoVar: 'ans1' },
+    { id: 'r-2', text: '120 + 45 * 3' },
     { id: 'r-3', text: 'ans - 15% // discount' },
     { id: 'r-4', text: '---' },
     { id: 'r-5', text: '# Expenses in EUR' },
@@ -59,7 +71,7 @@ export function createStarterTabs(): CalculatorTab[] {
       shortCode,
       isCustomTitle: false,
       title: resolveTabTitle(rows, shortCode, undefined, false),
-      nextAutoVarIndex: 2,
+      nextAutoVarIndex: 1,
       rows,
     },
   ];
@@ -99,6 +111,18 @@ export function loadSavedSettings(): CalculatorSettings {
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
+        fontWeight:
+          parsed.fontWeight === 'light' || parsed.fontWeight === 'thick'
+            ? parsed.fontWeight
+            : DEFAULT_SETTINGS.fontWeight,
+        fontDepth:
+          typeof parsed.fontDepth === 'boolean'
+            ? parsed.fontDepth
+            : DEFAULT_SETTINGS.fontDepth,
+        answerColRatio:
+          typeof parsed.answerColRatio === 'number'
+            ? clampAnswerColRatio(parsed.answerColRatio)
+            : DEFAULT_SETTINGS.answerColRatio,
         archiveRetentionDays: retention,
         theme:
           savedScheme === 'light' || savedScheme === 'dark' || savedScheme === 'system'

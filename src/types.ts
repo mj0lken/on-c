@@ -2,6 +2,7 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 export type AngleUnit = 'deg' | 'rad';
 export type ThousandsSeparator = 'comma' | 'space' | 'none';
 export type FontSizeOption = 'sm' | 'md' | 'lg';
+export type FontWeightOption = 'light' | 'thick';
 export type DisplayBase = 'dec' | 'hex' | 'bin' | 'oct';
 export type ArchiveRetentionDays = 7 | 30 | 90;
 
@@ -12,6 +13,10 @@ export interface CalculatorSettings {
   angleUnit: AngleUnit;
   thousandsSeparator: ThousandsSeparator;
   fontSize: FontSizeOption;
+  fontWeight: FontWeightOption;
+  fontDepth: boolean;
+  /** Fraction of sheet width allocated to the right-hand answer column (0.22..0.68). */
+  answerColRatio: number;
   archiveRetentionDays: ArchiveRetentionDays;
 }
 
@@ -21,6 +26,8 @@ export interface CalcValue {
   kind: ValueKind;
   amount: number;
   currency?: string;
+  /** True when the currency came from an explicit conversion (`in`/`to`/`as`) rather than a raw literal. */
+  explicitCurrency?: boolean;
   unit?: string;
   displayBase?: DisplayBase;
 }
@@ -70,6 +77,8 @@ export interface EvaluatedRow {
   formatted: string | null;
   assignedVar?: string;
   autoVar?: string;
+  /** True only when `autoVar` is actively referenced by at least one row below. */
+  isAutoVarReferenced?: boolean;
   isLatestAns: boolean;
   refError?: string;
   highlights: HighlightSpan[];

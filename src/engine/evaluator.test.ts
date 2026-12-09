@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Temporal } from 'temporal-polyfill';
 import { CalculatorSettings, CalculatorTab, SheetRow } from '../types';
 import { getInitialRates } from './currencies';
-import { computeSheetTotalText, evaluateSheet } from './evaluator';
+import { computeSheetTotalText, evaluateSheet, formatCompactCalcValue } from './evaluator';
 import {
   createArchivedTab,
   getArchiveStatusInfo,
@@ -52,6 +52,9 @@ const defaultSettings: CalculatorSettings = {
   angleUnit: 'deg',
   thousandsSeparator: 'comma',
   fontSize: 'md',
+  fontWeight: 'thick',
+  fontDepth: true,
+  answerColRatio: 0.36,
   archiveRetentionDays: 30,
 };
 
@@ -99,7 +102,7 @@ describe('on/c Numi evaluation engine', () => {
     expect(res[4].formatted).toBe('45');
   });
 
-  it('allows referencing older row autoVar (ans1) below it, and blocks referencing from earlier rows', () => {
+  it('allows referencing older row autoVar (ans1) below it, marks isAutoVarReferenced accurately, and blocks earlier refs', () => {
     const validRows = makeRows([
       { text: '1 + 2', autoVar: 'ans1' },
       'ans + 4',
@@ -107,8 +110,15 @@ describe('on/c Numi evaluation engine', () => {
     ]);
     const validRes = evaluateSheet(validRows, defaultSettings, fixedRates);
     expect(validRes[0].formatted).toBe('3');
+    expect(validRes[0].isAutoVarReferenced).toBe(true);
     expect(validRes[1].formatted).toBe('7');
+    expect(validRes[1].isAutoVarReferenced).toBe(false);
     expect(validRes[2].formatted).toBe('10');
+
+    // Unreferenced autoVar is marked false so no stale badge is shown
+    const unrefRows = makeRows([{ text: '1 + 2', autoVar: 'ans1' }, '5 * 5']);
+    const unrefRes = evaluateSheet(unrefRows, defaultSettings, fixedRates);
+    expect(unrefRes[0].isAutoVarReferenced).toBe(false);
 
     const invalidRows = makeRows([
       'ans2 + 10',
@@ -119,12 +129,14 @@ describe('on/c Numi evaluation engine', () => {
     expect(invalidRes[0].value).toBeNull();
     expect(invalidRes[0].refError).toContain('ans2');
     expect(invalidRes[2].formatted).toBe('100');
+    expect(invalidRes[2].isAutoVarReferenced).toBe(false);
   });
 
   it('evaluates currencies, symbols, mixed-currency math, and conversions', () => {
     const rows = makeRows([
       '$100 in EUR',
       '500 SEK in USD',
+      '$30 CAD + 10 USD in CAD',
       '$30 CAD + 10 USD',
       'Flight: $420',
       'Discounted: ans - 10% discount',
@@ -133,8 +145,60 @@ describe('on/c Numi evaluation engine', () => {
     expect(res[0].formatted).toBe('€90');
     expect(res[1].formatted).toBe('$50');
     expect(res[2].formatted).toBe('CA$44');
-    expect(res[3].formatted).toBe('$420');
-    expect(res[4].formatted).toBe('$378');
+    expect(res[3].formatted).toBe('$31.4286');
+    expect(res[4].formatted).toBe('$420');
+    expect(res[5].formatted).toBe('$378');
+  });
+
+  it('auto-converts bare currency expressions to defaultCurrency while respecting explicit targets', () => {
+    const sekSettings: CalculatorSettings = {
+      ...defaultSettings,
+      precision: 2,
+      thousandsSeparator: 'space',
+      defaultCurrency: 'SEK',
+    };
+    const rows = makeRows([
+      '30EUR',
+      '30EUR * 2',
+      '10% off 30EUR',
+      '25EUR to usd',
+      'ans * 2',
+      '30EUR in EUR',
+      '500 kr',
+    ]);
+    const res = evaluateSheet(rows, sekSettings, fixedRates);
+    // fixedRates: EUR=0.9, SEK=10, USD=1 -> 30 EUR = (30 / 0.9) * 10 = 333.3333 SEK
+    expect(res[0].formatted).toBe('333.33 SEK');
+    expect(res[1].formatted).toBe('666.67 SEK');
+    expect(res[2].formatted).toBe('300 SEK');
+    // Explicit target USD stays USD, and chained ans keeps USD
+    expect(res[3].formatted).toBe('$27.78');
+    expect(res[4].formatted).toBe('$55.56');
+    // Explicit same-currency escape hatch stays EUR
+    expect(res[5].formatted).toBe('€30');
+    // Local currency stays in SEK
+    expect(res[6].formatted).toBe('500 SEK');
+  });
+
+  it('formats large answers compactly for display without altering exact formatted values', () => {
+    const sekSettings: CalculatorSettings = {
+      ...defaultSettings,
+      precision: 2,
+      thousandsSeparator: 'space',
+      defaultCurrency: 'SEK',
+    };
+    expect(
+      formatCompactCalcValue({ kind: 'currency', amount: 22_481_467_602.93, currency: 'SEK' }, sekSettings)
+    ).toBe('22.48B SEK');
+    expect(
+      formatCompactCalcValue({ kind: 'currency', amount: 1_500_000, currency: 'USD' }, sekSettings)
+    ).toBe('$1.5M');
+    expect(
+      formatCompactCalcValue({ kind: 'number', amount: 1_390_000 }, sekSettings)
+    ).toBe('1.39M');
+    expect(
+      formatCompactCalcValue({ kind: 'number', amount: 420 }, sekSettings)
+    ).toBeNull();
   });
 
   it('evaluates Numi percentage expressions and variables', () => {
@@ -444,5 +508,19 @@ describe('on/c Numi evaluation engine', () => {
     expect(normalizeMockUpdateVersion('javascript:alert(1)')).toBeNull();
     expect(normalizeMockUpdateVersion('1.0')).toBeNull();
     expect(resolveInitialAppVersion()).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it('progressively compacts large and decimal values to fit narrow answer columns', () => {
+    const sekSettings: CalculatorSettings = { ...defaultSettings, defaultCurrency: 'SEK', precision: 2 };
+    const bigSek = { kind: 'currency' as const, amount: 22_481_467_602.93, currency: 'SEK' };
+    expect(formatCompactCalcValue(bigSek, sekSettings)).toBe('22.48B SEK');
+    expect(formatCompactCalcValue(bigSek, sekSettings, 10)).toBe('22.48B SEK');
+    expect(formatCompactCalcValue(bigSek, sekSettings, 9)).toBe('22.5B SEK');
+    expect(formatCompactCalcValue(bigSek, sekSettings, 7)).toBe('22B SEK');
+
+    const smallUsd = { kind: 'currency' as const, amount: 19.33, currency: 'USD' };
+    expect(formatCompactCalcValue(smallUsd, sekSettings)).toBeNull();
+    expect(formatCompactCalcValue(smallUsd, sekSettings, 5)).toBe('$19.3');
+    expect(formatCompactCalcValue(smallUsd, sekSettings, 3)).toBe('$19');
   });
 });

@@ -101,8 +101,8 @@ export const HELP_ITEMS: HelpItem[] = [
     exampleInput: '$250 in EUR',
     exampleOutput: '€230',
     description:
-      'Convert between 35+ world currencies and major crypto (USD, EUR, GBP, SEK, NOK, DKK, CHF, JPY, CAD, AUD, BTC, ETH…) using "in" or "to".',
-    keywords: ['currency', 'convert', 'usd', 'eur', 'sek', 'gbp', 'jpy', 'btc', 'money', 'fx', 'exchange'],
+      'Bare currencies (e.g. 30EUR) convert automatically to your default currency (editable in Settings). Use "in" or "to" to target any specific currency.',
+    keywords: ['currency', 'convert', 'usd', 'eur', 'sek', 'gbp', 'jpy', 'btc', 'money', 'fx', 'exchange', 'default'],
   },
   {
     id: 'curr-mixed',
@@ -112,7 +112,7 @@ export const HELP_ITEMS: HelpItem[] = [
     exampleInput: '$30 CAD + 15 USD - 10 EUR in USD',
     exampleOutput: '$35.56',
     description:
-      'Add or subtract different currencies directly—results automatically convert into the leading currency or a trailing "in <CUR>" target.',
+      'Add or subtract different currencies directly—results convert to your default currency or a trailing "in <CUR>" target.',
     keywords: ['mixed', 'currency', 'cad', 'usd', 'eur', 'sum', 'travel', 'symbols'],
   },
   {

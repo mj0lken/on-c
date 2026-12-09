@@ -31,31 +31,18 @@ const getSortedCurrencies = (): CurrencyInfo[] => [
 
 interface CurrencyBrowserProps {
   id?: string;
+  value: string;
+  onChange: (code: string) => void;
 }
 
-/** Browse-only, searchable list of every supported currency; clicking a row copies its ticker. */
-export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id }) => {
+/** Searchable selector for the default output currency. */
+export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onChange }) => {
   const uid = useId().replace(/:/g, '');
   const popoverId = `currency-browser-${uid}`;
   const btnRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const copiedTimerRef = useRef<number | undefined>(undefined);
-
-  const copyTicker = async (code: string) => {
-    try {
-      await navigator.clipboard.writeText(code);
-    } catch {
-      return;
-    }
-    setCopiedCode(code);
-    window.clearTimeout(copiedTimerRef.current);
-    copiedTimerRef.current = window.setTimeout(() => setCopiedCode(null), 1200);
-  };
-
-  useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
 
   // CURRENCIES grows at runtime when the FX feed registers new codes; recompute on open.
   const [catalogVersion, setCatalogVersion] = useState(0);
@@ -69,6 +56,24 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id }) => {
       return q.split(/\s+/).every((term) => hay.includes(term));
     });
   }, [query, sorted]);
+
+  const selectedCode = value.toUpperCase();
+  const activeCurrency = CURRENCIES[selectedCode];
+  const triggerLabel = activeCurrency
+    ? activeCurrency.symbol !== activeCurrency.code
+      ? `${activeCurrency.code} (${activeCurrency.symbol})`
+      : activeCurrency.code
+    : selectedCode;
+
+  const selectCurrency = (code: string) => {
+    onChange(code);
+    try {
+      popoverRef.current?.hidePopover();
+    } catch {
+      // Ignore if already hidden
+    }
+    btnRef.current?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     const pop = popoverRef.current;
@@ -98,15 +103,16 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id }) => {
         id={id}
         type="button"
         className="setting-select currency-browser-btn"
+        aria-label={`Default currency: ${activeCurrency ? `${activeCurrency.name} (${activeCurrency.code})` : selectedCode}`}
         {...({ popovertarget: popoverId } as React.ButtonHTMLAttributes<HTMLButtonElement>)}
       >
-        Browse ({sorted.length})
+        {triggerLabel}
       </button>
       <div
         ref={popoverRef}
         id={popoverId}
         className="symbol-more-popover currency-browser-popover"
-        aria-label="Search currencies"
+        aria-label="Choose default currency"
         {...({ popover: 'auto' } as React.HTMLAttributes<HTMLDivElement>)}
       >
         <search className="symbol-search-wrap">
@@ -124,39 +130,55 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id }) => {
             aria-label="Search currencies"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && filtered.length > 0) {
+                e.preventDefault();
+                selectCurrency(filtered[0].code);
+              }
+            }}
           />
         </search>
         <ul className="symbol-list" aria-label="Supported currencies" tabIndex={0}>
           {filtered.length === 0 ? (
             <li className="symbol-empty">No matching currency</li>
           ) : (
-            filtered.map((c) => (
-              <li key={c.code} className={!query && GROUP_ENDS.has(c.code) ? 'is-group-end' : undefined}>
-                <button
-                  type="button"
-                  className="symbol-list-item copy-row"
-                  title={`Copy ${c.code}`}
-                  aria-label={`${c.name}, copy ticker ${c.code}`}
-                  onClick={() => void copyTicker(c.code)}
-                >
-                  <span className="symbol-item-glyph">{c.symbol}</span>
-                  <span className="symbol-item-name">{c.name}</span>
-                  <span className="symbol-item-example copy-ticker">
-                    {copiedCode === c.code ? 'Copied' : c.code}
-                    <svg className="copy-icon" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      {copiedCode === c.code ? (
-                        <path d="M3 8.5l3 3 7-7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                      ) : (
-                        <>
-                          <rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
-                          <path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5" stroke="currentColor" strokeWidth="1.4" />
-                        </>
-                      )}
-                    </svg>
-                  </span>
-                </button>
-              </li>
-            ))
+            filtered.map((c) => {
+              const isSelected = c.code === selectedCode;
+              return (
+                <li key={c.code} className={!query && GROUP_ENDS.has(c.code) ? 'is-group-end' : undefined}>
+                  <button
+                    type="button"
+                    className={`symbol-list-item currency-option-row ${isSelected ? 'is-selected' : ''}`}
+                    aria-pressed={isSelected}
+                    title={`Set ${c.code} as default currency`}
+                    aria-label={`${c.name} (${c.code})${isSelected ? ', selected' : ''}`}
+                    onClick={() => selectCurrency(c.code)}
+                  >
+                    <span className="symbol-item-glyph">{c.symbol}</span>
+                    <span className="symbol-item-name">{c.name}</span>
+                    <span className="symbol-item-example currency-option-meta">
+                      <span>{c.code}</span>
+                      <svg
+                        className="currency-check-icon"
+                        width="11"
+                        height="11"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3 8.5l3 3 7-7"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </span>
+                  </button>
+                </li>
+              );
+            })
           )}
         </ul>
       </div>

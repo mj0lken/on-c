@@ -743,6 +743,8 @@ export const App = forwardRef<AppHandle, AppProps>(
           'app-stage',
           'calculator-theme-scope',
           `font-scale-${settings.fontSize}`,
+          `font-weight-${settings.fontWeight === 'light' ? 'light' : 'thick'}`,
+          `font-depth-${settings.fontDepth === false ? 'off' : 'on'}`,
           isTauri ? 'is-tauri' : '',
           embeddedInSite ? 'is-embedded-site' : '',
         ]
@@ -783,8 +785,10 @@ export const App = forwardRef<AppHandle, AppProps>(
                 rows={activeTab.rows}
                 evaluatedRows={evaluatedRows}
                 nextAutoVarIndex={activeTab.nextAutoVarIndex}
+                settings={settings}
                 tourTypingRowId={tourTypingRowId}
                 onUpdateRows={updateActiveTabRows}
+                onChangeAnswerColRatio={(ratio) => handleUpdateSettings({ answerColRatio: ratio })}
                 onOpenHelp={openManualHelp}
                 onOpenCharPicker={() => symbolToolbarRef.current?.openPicker()}
                 onOpenUnits={() => unitsMenuRef.current?.open()}

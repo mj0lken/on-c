@@ -71,6 +71,25 @@ export function formatNumberRaw(
   return trimmedFrac.length > 0 ? `${intFormatted}.${trimmedFrac}` : intFormatted;
 }
 
+function formatValueWithUnit(val: CalcValue, numStr: string, sign = ''): string {
+  if (val.kind === 'currency' && val.currency) {
+    const info = CURRENCIES[val.currency];
+    if (!info) return `${sign}${numStr} ${val.currency}`;
+    if (info.symbolPosition === 'prefix') return `${sign}${info.symbol}${numStr}`;
+    if (info.symbolPosition === 'suffix') return `${sign}${numStr} ${info.symbol}`;
+    return `${sign}${numStr} ${info.code}`;
+  }
+
+  if (val.kind === 'unit' && val.unit) {
+    const uDef = UNITS_BY_ID[val.unit];
+    if (!uDef) return `${sign}${numStr} ${val.unit}`;
+    if (uDef.symbol === '°') return `${sign}${numStr}°`;
+    return `${sign}${numStr} ${uDef.symbol}`;
+  }
+
+  return `${sign}${numStr}`;
+}
+
 export function formatCalcValue(val: CalcValue, settings: CalculatorSettings): string {
   if (val.displayBase && val.displayBase !== 'dec') {
     const n = Math.trunc(val.amount);
@@ -119,25 +138,69 @@ export function formatCalcValue(val: CalcValue, settings: CalculatorSettings): s
       minDec
     );
 
-    if (!info) return `${sign}${numStr} ${val.currency}`;
-    if (info.symbolPosition === 'prefix') {
-      return `${sign}${info.symbol}${numStr}`;
-    }
-    if (info.symbolPosition === 'suffix') {
-      return `${sign}${numStr} ${info.symbol}`;
-    }
-    return `${sign}${numStr} ${info.code}`;
+    return formatValueWithUnit(val, numStr, sign);
   }
 
   if (val.kind === 'unit' && val.unit) {
-    const uDef = UNITS_BY_ID[val.unit];
     const numStr = formatNumberRaw(val.amount, settings.precision, settings.thousandsSeparator);
-    if (!uDef) return `${numStr} ${val.unit}`;
-    if (uDef.symbol === '°') return `${numStr}°`;
-    return `${numStr} ${uDef.symbol}`;
+    return formatValueWithUnit(val, numStr);
   }
 
   return formatNumberRaw(val.amount, settings.precision, settings.thousandsSeparator);
+}
+
+/**
+ * Purely visual compact representation for answers that don't fit cleanly in the
+ * current answer column (e.g. `67 444 405 513.93 SEK` -> `67.44B SEK` -> `67.4B SEK` -> `67B SEK`).
+ * When `maxChars` is provided, progressively reduces decimals to fit cleanly within the budget.
+ * Calculations, exports, hover tooltips, and clipboard copy always retain full precision.
+ */
+export function formatCompactCalcValue(
+  val: CalcValue,
+  settings: CalculatorSettings,
+  maxChars?: number
+): string | null {
+  if (val.displayBase && val.displayBase !== 'dec') return null;
+  if (val.kind === 'date' || val.kind === 'percent') return null;
+
+  const abs = Math.abs(val.amount);
+  if (!Number.isFinite(abs) || abs >= 1e15) return null;
+
+  const sign = val.amount < 0 ? '-' : '';
+
+  if (abs >= 1_000) {
+    let divisor = 1e3;
+    let suffix = 'K';
+    if (abs >= 1e12) {
+      divisor = 1e12;
+      suffix = 'T';
+    } else if (abs >= 1e9) {
+      divisor = 1e9;
+      suffix = 'B';
+    } else if (abs >= 1e6) {
+      divisor = 1e6;
+      suffix = 'M';
+    }
+
+    const scaled = abs / divisor;
+    const startDec = Math.min(2, Math.max(0, settings.precision));
+    let best = formatValueWithUnit(val, formatNumberRaw(scaled, startDec, 'none', 0) + suffix, sign);
+    if (maxChars === undefined || best.length <= maxChars) return best;
+
+    for (let dec = startDec - 1; dec >= 0; dec -= 1) {
+      best = formatValueWithUnit(val, formatNumberRaw(scaled, dec, 'none', 0) + suffix, sign);
+      if (best.length <= maxChars) return best;
+    }
+    return best;
+  }
+
+  // Smaller numbers (< 1000): only compact decimals if a tight maxChars budget is explicitly requested
+  if (maxChars === undefined) return null;
+  for (let dec = Math.min(2, settings.precision); dec >= 0; dec -= 1) {
+    const candidate = formatValueWithUnit(val, formatNumberRaw(abs, dec, 'none', 0), sign);
+    if (candidate.length <= maxChars) return candidate;
+  }
+  return formatValueWithUnit(val, formatNumberRaw(abs, 0, 'none', 0), sign);
 }
 
 function stripInlineComment(line: string): string {
@@ -198,6 +261,7 @@ export function evaluateSheet(
   const results: EvaluatedRow[] = [];
   const activeVars = new Map<string, CalcValue>();
   const knownHighlightVars = new Set<string>();
+  const referencedAutoVars = new Set<string>();
   let runningAns: CalcValue | null = null;
   let lastOutputRowIdx = -1;
 
@@ -279,6 +343,17 @@ export function evaluateSheet(
 
     const codePart = stripInlineComment(raw);
     const { assignedVar, exprText } = extractAssignmentOrLabel(codePart);
+
+    // Record any active `ansN` autoVars referenced by this row's expression (even while mid-typing)
+    const refTokens = exprText.match(/\bans\d+\b/gi);
+    if (refTokens) {
+      for (const tok of refTokens) {
+        const key = tok.toLowerCase();
+        if (activeVars.has(key)) {
+          referencedAutoVars.add(key);
+        }
+      }
+    }
 
     // Determine variables defined ONLY on current or future rows (`>= i`) and not yet in `activeVars`
     const forbiddenFutureVars = new Set<string>();
@@ -378,6 +453,12 @@ export function evaluateSheet(
 
   if (lastOutputRowIdx >= 0) {
     results[lastOutputRowIdx].isLatestAns = true;
+  }
+
+  for (const r of results) {
+    r.isAutoVarReferenced = Boolean(
+      r.autoVar && r.value !== null && referencedAutoVars.has(r.autoVar.toLowerCase())
+    );
   }
 
   return results;

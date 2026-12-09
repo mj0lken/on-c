@@ -2,7 +2,7 @@
   "name": "on-c",
   "private": true,
   "version": "1.0.0",
-  "description": "on/c \u2014 Natural-language notepad calculator inspired by Numi",
+  "description": "on/c — Natural-language notepad calculator inspired by Numi",
   "license": "MIT",
   "author": "mj0lken",
   "homepage": "https://mj0lken.github.io/on-c/",
@@ -30,6 +30,7 @@
     "test:e2e": "node ./node_modules/@playwright/test/cli.js test"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.2",
     "@microsoft/focusgroup-polyfill": "^1.6.0",
     "@oddbird/popover-polyfill": "^0.7.3",
     "@tauri-apps/api": "^2.12.5",

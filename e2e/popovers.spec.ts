@@ -75,11 +75,266 @@ test('tab close × is rendered inside the tab pill and closes the tab', async ({
   await expect(tabs).toHaveCount(1);
 });
 
-test('settings currency browser lists currencies', async ({ page }) => {
+test('settings currency picker changes default currency and auto-converts bare currencies', async ({ page }) => {
+  // Type 30EUR in a fresh tab (factory default currency is USD); auto-spaces to "30 EUR"
+  await page.getByRole('button', { name: 'New sheet tab' }).click();
+  const firstInput = page.locator('.expr-input').first();
+  await expect(firstInput).toBeFocused();
+  await firstInput.fill('30EUR');
+  await expect(firstInput).toHaveValue('30 EUR');
+  const firstResult = page.locator('.result-chip').first();
+  await expect(firstResult).toContainText('$');
+
+  // Switch default currency to SEK via Settings currency picker
   await page.locator('[data-tour-target="settings-btn"]').click();
   await page.locator('#currency-browser').click();
   const pop = page.locator('.currency-browser-popover:popover-open');
   await expect(pop).toBeVisible();
   expect((await pop.locator('.symbol-list').boundingBox())!.height).toBeGreaterThan(100);
   await expect(pop.locator('.symbol-list-item').first()).toContainText('USD');
+
+  await pop.getByRole('button', { name: /Swedish Krona/i }).click();
+  await expect(pop).toBeHidden();
+  await expect(page.locator('#currency-browser')).toContainText('SEK');
+
+  await page.locator('[data-tour-target="settings-back"]').click();
+  await expect(firstResult).toContainText('SEK');
+});
+
+test('uses IBM Plex Mono medium, shows pixel size tooltips on S/M/L hover, and toggles weight & depth', async ({ page }) => {
+  const exprInput = page.locator('.calc-row:not(.is-heading-row) .expr-input').first();
+  const exprHighlight = page.locator('.calc-row:not(.is-heading-row) .expr-highlight-layer').first();
+  const exprFont = await exprInput.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { family: cs.fontFamily, weight: cs.fontWeight };
+  });
+  expect(exprFont.family).toContain('IBM Plex Mono');
+  expect(Number(exprFont.weight)).toBe(500);
+
+  await page.locator('[data-tour-target="settings-btn"]').click();
+  const sizeGroup = page.getByRole('radiogroup', { name: 'Editor text size' });
+  const smBtn = sizeGroup.getByRole('radio', { name: /S \(12\.5px\)/ });
+  const mdBtn = sizeGroup.getByRole('radio', { name: /M \(14px\)/ });
+  const lgBtn = sizeGroup.getByRole('radio', { name: /L \(16px\)/ });
+
+  await expect(smBtn).toHaveAttribute('data-px-tip', '12.5px');
+  await expect(mdBtn).toHaveAttribute('data-px-tip', '14px');
+  await expect(lgBtn).toHaveAttribute('data-px-tip', '16px');
+
+  await mdBtn.hover();
+  await expect
+    .poll(async () => mdBtn.evaluate((el) => Number(getComputedStyle(el, '::after').opacity)))
+    .toBeGreaterThan(0.9);
+
+  // Default is thick (500) + smooth/depth on, so single-option Thin & Flat toggles start unpressed
+  const thinBtn = page.getByRole('button', { name: /Thin font weight/i });
+  const flatBtn = page.getByRole('button', { name: /Flat font rendering/i });
+  await expect(thinBtn).toHaveAttribute('aria-pressed', 'false');
+  await expect(flatBtn).toHaveAttribute('aria-pressed', 'false');
+
+  // Verify S/M/L, Thin, and Flat all sit on one horizontal row
+  const sizeBox = (await sizeGroup.boundingBox())!;
+  const thinBox = (await thinBtn.boundingBox())!;
+  const flatBox = (await flatBtn.boundingBox())!;
+  expect(Math.abs(sizeBox.y - thinBox.y)).toBeLessThan(2);
+  expect(Math.abs(thinBox.y - flatBox.y)).toBeLessThan(2);
+
+  await thinBtn.click();
+  await flatBtn.click();
+  await expect(thinBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(flatBtn).toHaveAttribute('aria-pressed', 'true');
+
+  await page.locator('[data-tour-target="settings-back"]').click();
+  expect(Number(await exprInput.evaluate((el) => getComputedStyle(el).fontWeight))).toBe(400);
+  expect(await exprHighlight.evaluate((el) => getComputedStyle(el).textShadow)).toBe('none');
+});
+
+test('row answer copy icon appears only on answer hover without shifting the answer', async ({ page }) => {
+  const row = page.locator('.calc-row:has(.result-chip)').first();
+  const expr = row.locator('.expr-input');
+  const chip = row.locator('.result-chip');
+  const copyBtn = row.locator('.copy-mini-btn');
+
+  await expect(chip).toBeVisible();
+  const initialBox = (await chip.boundingBox())!;
+
+  // Hovering the expression input on the left should not reveal copy icon or move the answer
+  await expr.hover();
+  expect(await copyBtn.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(0);
+  const afterExprHoverBox = (await chip.boundingBox())!;
+  expect(Math.abs(afterExprHoverBox.x - initialBox.x)).toBeLessThan(0.5);
+
+  // Hovering the answer reveals the copy icon without shifting the answer position
+  await chip.hover();
+  await expect.poll(async () => copyBtn.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0.9);
+  const afterAnswerHoverBox = (await chip.boundingBox())!;
+  expect(Math.abs(afterAnswerHoverBox.x - initialBox.x)).toBeLessThan(0.5);
+});
+
+test('long input wraps to new lines left of answers and header/footer stay seamless with scroll fade', async ({ page }) => {
+  const header = page.locator('.calc-header');
+  const tabPill = page.locator('.tab-pill').first();
+  const sheet = page.locator('.sheet-scroller');
+  const footer = page.locator('.calc-face-front .calc-footer');
+
+  const headerBox = (await header.boundingBox())!;
+  const tabBox = (await tabPill.boundingBox())!;
+  const sheetBox = (await sheet.boundingBox())!;
+  const footerBox = (await footer.boundingBox())!;
+
+  // Tab pill keeps vertical clearance above the sheet, with borderless seamless header/footer
+  expect(tabBox.y + tabBox.height).toBeLessThanOrEqual(headerBox.y + headerBox.height - 5);
+  expect(sheetBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1);
+  expect(footerBox.y).toBeGreaterThanOrEqual(sheetBox.y + sheetBox.height - 1);
+
+  expect(parseFloat(await header.evaluate((el) => getComputedStyle(el).borderBottomWidth))).toBe(0);
+  expect(parseFloat(await footer.evaluate((el) => getComputedStyle(el).borderTopWidth))).toBe(0);
+
+  // Fill a long string into the last row and verify it wraps vertically without entering the answer column
+  const lastRow = page.locator('.calc-row').last();
+  const lastInput = lastRow.locator('.expr-input');
+  const highlightLayer = lastRow.locator('.expr-highlight-layer');
+  await lastInput.fill('aasf asjasdjf kasdjf sakjdlkfjasl kdjflaskdj ksjsak extra text');
+
+  const exprCell = lastRow.locator('.expr-cell');
+  const exprBox = (await exprCell.boundingBox())!;
+  const inputBox = (await lastInput.boundingBox())!;
+  const highlightBox = (await highlightLayer.boundingBox())!;
+  const resultColBox = (await page.locator('.calc-row:has(.result-chip) .result-cell').first().boundingBox())!;
+
+  const firstChip = page.locator('.result-chip').first();
+  await expect(firstChip).toHaveText('255');
+  const firstChipOverflow = await firstChip.locator('.result-value-text').evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(firstChipOverflow).toBeLessThanOrEqual(1);
+
+  expect(inputBox.x + inputBox.width).toBeLessThan(resultColBox.x);
+  expect(exprBox.x + exprBox.width).toBeLessThanOrEqual(resultColBox.x + 0.5);
+  expect(exprBox.height).toBeGreaterThan(40);
+  expect(Math.abs(inputBox.height - highlightBox.height)).toBeLessThan(1.5);
+});
+
+test('shows ans badge only when an answer is clicked and referenced, and holds ref across row inserts/deletes', async ({ page }) => {
+  // Starter sheet shows no automatic unreferenced ans badge
+  await expect(page.locator('.var-badge')).toHaveCount(0);
+
+  // Open a fresh tab and add two rows
+  await page.getByRole('button', { name: 'New sheet tab' }).click();
+  const row0Input = page.locator('.expr-input').nth(0);
+  await expect(row0Input).toBeFocused();
+  await row0Input.fill('100');
+  await row0Input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 3));
+  await row0Input.press('Enter');
+
+  // Click Row 1's answer (`100`) while cursor is on Row 2 -> binds `ans1` and shows badge
+  await expect(page.locator('.var-badge')).toHaveCount(0);
+  await page.locator('.calc-row').nth(0).locator('.result-chip').click();
+  await expect(page.locator('.expr-input').nth(1)).toHaveValue('ans1');
+  await expect(page.locator('.calc-row').nth(0).locator('.var-badge')).toHaveText('ans1');
+  await expect(page.locator('.calc-row').nth(1).locator('.result-chip')).toHaveText('100');
+
+  // Insert a row BEFORE `100` (Enter at position 0 of Row 1) and add a number there
+  const refSourceInput = page.locator('.expr-input').nth(0);
+  await refSourceInput.focus();
+  await refSourceInput.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+  await refSourceInput.press('Enter');
+  await page.locator('.expr-input').nth(0).fill('999');
+
+  // Insert a row BETWEEN `100` (now index 1) and `ans1` (now index 2)
+  const movedSourceInput = page.locator('.expr-input').nth(1);
+  await movedSourceInput.focus();
+  await movedSourceInput.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 3));
+  await movedSourceInput.press('Enter');
+  await page.locator('.expr-input').nth(2).fill('555');
+
+  // Reference (`ans1` now at index 3) MUST still evaluate to `100` (not 555 or 999) and badge stays on `100`
+  await expect(page.locator('.calc-row').nth(1).locator('.var-badge')).toHaveText('ans1');
+  await expect(page.locator('.calc-row').nth(3).locator('.result-chip')).toHaveText('100');
+
+  // Clicking a second answer right after `ans1` auto-inserts ` + ans2` and evaluates the sum (`100 + 555 = 655`)
+  await page.locator('.calc-row').nth(3).locator('.expr-input').click();
+  await page.locator('.calc-row').nth(2).locator('.result-chip').click();
+  await expect(page.locator('.expr-input').nth(3)).toHaveValue('ans1 + ans2');
+  await expect(page.locator('.calc-row').nth(3).locator('.result-chip')).toHaveText('655');
+
+  // Removing the references clears the badges cleanly
+  await page.locator('.expr-input').nth(3).fill('');
+  await expect(page.locator('.var-badge')).toHaveCount(0);
+});
+
+test('draggable hairline resizes answer column and compacts huge answers while copying exact value', async ({ page }) => {
+  await page.getByRole('button', { name: 'New sheet tab' }).click();
+  const firstInput = page.locator('.expr-input').first();
+  await expect(firstInput).toBeFocused();
+  await firstInput.fill('200000000000 * 1.124 + 0.93');
+
+  const divider = page.locator('.sheet-col-divider');
+  await expect(divider).toBeVisible();
+
+  // Hairline is proximity hover-only: stays hidden over the left expression area, appears near the vertical line
+  const initDivBox = (await divider.boundingBox())!;
+  const divCenterX = initDivBox.x + initDivBox.width / 2;
+  const divMidY = initDivBox.y + 80;
+  await page.mouse.move(40, divMidY);
+  await expect
+    .poll(async () => divider.evaluate((el) => Number(getComputedStyle(el, '::after').opacity)))
+    .toBeLessThan(0.05);
+  await page.mouse.move(divCenterX - 16, divMidY);
+  await expect
+    .poll(async () => divider.evaluate((el) => Number(getComputedStyle(el, '::after').opacity)))
+    .toBeGreaterThan(0.9);
+  await page.mouse.move(40, divMidY);
+  await expect
+    .poll(async () => divider.evaluate((el) => Number(getComputedStyle(el, '::after').opacity)))
+    .toBeLessThan(0.05);
+
+  const chip = page.locator('.result-chip').first();
+  const copyBtn = page.locator('.copy-mini-btn').first();
+
+  // Hovering directly over the answer chip keeps the vertical hairline hidden
+  await chip.hover();
+  await expect
+    .poll(async () => divider.evaluate((el) => Number(getComputedStyle(el, '::after').opacity)))
+    .toBeLessThan(0.05);
+
+  // Huge number visually compacts (`224.8B`) while exact value stays in tooltip and copy aria-label
+  await expect(chip).toContainText('224.8B');
+  await expect(chip).toHaveAttribute('data-exact-tip', '224 800 000 000.93');
+  await expect(copyBtn).toHaveAttribute('aria-label', 'Copy 224 800 000 000.93');
+
+  // Drag the hairline left to widen the answer column -> full unrounded number expands automatically
+  const divBox = (await divider.boundingBox())!;
+  const beforeResultWidth = (await page.locator('.result-cell').first().boundingBox())!.width;
+  await page.mouse.move(divBox.x + divBox.width / 2, divBox.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(divBox.x - 100, divBox.y + 80, { steps: 6 });
+  await page.mouse.up();
+
+  const afterResultWidth = (await page.locator('.result-cell').first().boundingBox())!.width;
+  expect(afterResultWidth).toBeGreaterThan(beforeResultWidth + 40);
+  await expect(chip).toHaveText('224 800 000 000.93');
+
+  // Verify exact 0px alignment between vertical divider and result column + zero overlap when dragged to min width
+  await firstInput.press('Enter');
+  await chip.click();
+  const wideDivBox = (await divider.boundingBox())!;
+  await page.mouse.move(wideDivBox.x + wideDivBox.width / 2, wideDivBox.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(wideDivBox.x + 260, wideDivBox.y + 80, { steps: 8 });
+  await page.mouse.up();
+
+  const narrowMetrics = await page.evaluate(() => {
+    const d = document.querySelector('.sheet-col-divider')!.getBoundingClientRect();
+    const r = document.querySelector('.result-cell')!.getBoundingClientRect();
+    const g = document.querySelector('.result-group')!.getBoundingClientRect();
+    const divCenterX = d.x + d.width / 2;
+    return { alignErr: Math.abs(r.left - divCenterX), gapFromDiv: g.left - divCenterX };
+  });
+  expect(narrowMetrics.alignErr).toBeLessThan(1);
+  expect(narrowMetrics.gapFromDiv).toBeGreaterThanOrEqual(11);
+
+  // Double-click hairline resets it back to default ratio
+  const movedDivBox = (await divider.boundingBox())!;
+  await page.mouse.dblclick(movedDivBox.x + movedDivBox.width / 2, movedDivBox.y + 80);
+  const resetResultWidth = (await page.locator('.result-cell').first().boundingBox())!.width;
+  expect(Math.abs(resetResultWidth - beforeResultWidth)).toBeLessThan(6);
 });

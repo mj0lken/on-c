@@ -283,6 +283,19 @@ class ExpressionParser {
     const val = this.parseConversion();
     if (!val || !Number.isFinite(val.amount)) return null;
     if (this.pos < this.tokens.length) return null;
+    if (
+      val.kind === 'currency' &&
+      val.currency &&
+      !val.explicitCurrency &&
+      this.ctx.defaultCurrency &&
+      val.currency !== this.ctx.defaultCurrency
+    ) {
+      return {
+        kind: 'currency',
+        amount: convertCurrency(val.amount, val.currency, this.ctx.defaultCurrency, this.ctx.rates),
+        currency: this.ctx.defaultCurrency,
+      };
+    }
     return val;
   }
 
@@ -393,6 +406,7 @@ class ExpressionParser {
           kind: 'currency',
           amount: convertCurrency(val.amount, sourceCode, curr, this.ctx.rates),
           currency: curr,
+          explicitCurrency: true,
         };
       }
 
@@ -417,6 +431,7 @@ class ExpressionParser {
         kind: 'currency',
         amount: convertCurrency(val.amount, sourceCode, t.code, this.ctx.rates),
         currency: t.code,
+        explicitCurrency: true,
       };
     }
 
@@ -1059,8 +1074,8 @@ class ExpressionParser {
       this.pos++;
       const inner = this.parseUnary();
       if (!inner) return null;
-      // If inner already got clarified e.g. `$30 CAD`, keep `CAD`
-      if (inner.kind === 'currency' && inner.currency && inner.currency !== 'USD') {
+      // If inner already got clarified e.g. `$30 CAD` or `$30 USD`, keep inner's currency
+      if (inner.kind === 'currency' && inner.currency) {
         return inner;
       }
       return { kind: 'currency', amount: inner.amount, currency: tok.code };
@@ -1187,14 +1202,23 @@ class ExpressionParser {
     if (left.kind === 'currency' && left.currency) {
       if (right.kind === 'currency' && right.currency) {
         const rhsInLeft = convertCurrency(right.amount, right.currency, left.currency, this.ctx.rates);
-        return { kind: 'currency', amount: left.amount + sign * rhsInLeft, currency: left.currency };
+        return {
+          ...left,
+          amount: left.amount + sign * rhsInLeft,
+        };
       }
       if (right.kind === 'number') {
-        return { kind: 'currency', amount: left.amount + sign * right.amount, currency: left.currency };
+        return {
+          ...left,
+          amount: left.amount + sign * right.amount,
+        };
       }
     }
     if (left.kind === 'number' && right.kind === 'currency' && right.currency) {
-      return { kind: 'currency', amount: left.amount + sign * right.amount, currency: right.currency };
+      return {
+        ...right,
+        amount: left.amount + sign * right.amount,
+      };
     }
 
     // Unit +/- Unit
@@ -1235,10 +1259,10 @@ class ExpressionParser {
     }
 
     if (left.kind === 'currency' && right.kind === 'number') {
-      return { kind: 'currency', amount: left.amount * right.amount, currency: left.currency };
+      return { ...left, amount: left.amount * right.amount };
     }
     if (left.kind === 'number' && right.kind === 'currency') {
-      return { kind: 'currency', amount: left.amount * right.amount, currency: right.currency };
+      return { ...right, amount: left.amount * right.amount };
     }
 
     if (left.kind === 'unit' && right.kind === 'number') {
@@ -1306,7 +1330,7 @@ class ExpressionParser {
     }
 
     if (left.kind === 'currency' && right.kind === 'number') {
-      return { kind: 'currency', amount: left.amount / right.amount, currency: left.currency };
+      return { ...left, amount: left.amount / right.amount };
     }
     if (left.kind === 'unit' && right.kind === 'number') {
       return { kind: 'unit', amount: left.amount / right.amount, unit: left.unit };

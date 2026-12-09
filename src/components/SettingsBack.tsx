@@ -36,6 +36,12 @@ interface SettingsBackProps {
 }
 
 
+const FONT_SIZE_OPTIONS: Array<{ value: FontSizeOption; label: string; px: string }> = [
+  { value: 'sm', label: 'S', px: '12.5px' },
+  { value: 'md', label: 'M', px: '14px' },
+  { value: 'lg', label: 'L', px: '16px' },
+];
+
 export const SettingsBack: React.FC<SettingsBackProps> = ({
   settings,
   fxState,
@@ -76,6 +82,9 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
     { value: 30, label: '30 days' },
     { value: 90, label: '90 days' },
   ];
+
+  const isThinFont = settings.fontWeight === 'light';
+  const isFlatFont = settings.fontDepth === false;
 
   const activeArchives = archivedTabs
     .map((entry) => ({
@@ -167,6 +176,7 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
               Currency
             </label>
             <span className="setting-desc">
+              Default output ·{' '}
               {fxState.source === 'live'
                 ? 'Live FX active'
                 : fxState.source === 'cached'
@@ -175,7 +185,11 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
             </span>
           </div>
           <div className="setting-inline-controls">
-            <CurrencyBrowser id="currency-browser" />
+            <CurrencyBrowser
+              id="currency-browser"
+              value={settings.defaultCurrency}
+              onChange={(code) => onUpdateSettings({ defaultCurrency: code })}
+            />
             <button
               type="button"
               className="secondary-btn"
@@ -245,33 +259,54 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
           </div>
         </section>
 
-        {/* 6. Font Size */}
+        {/* 6. Font (Size + optional Thin / Flat toggles; Thick + Smooth by default) */}
         <section className="setting-row">
           <div className="setting-info">
-            <span className="setting-label">Text Size</span>
-            <span className="setting-desc">Editor scale</span>
+            <span className="setting-label">Font</span>
+            <span className="setting-desc">IBM Plex Mono</span>
           </div>
-          <div className="segmented-control" role="radiogroup" aria-label="Editor text size">
-            {(
-              [
-                { value: 'sm', label: 'S' },
-                { value: 'md', label: 'M' },
-                { value: 'lg', label: 'L' },
-              ] as Array<{ value: FontSizeOption; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="radio"
-                aria-checked={settings.fontSize === opt.value}
-                className={`seg-btn seg-btn-compact ${
-                  settings.fontSize === opt.value ? 'is-active' : ''
-                }`}
-                onClick={() => onUpdateSettings({ fontSize: opt.value })}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div className="setting-inline-controls font-controls-group">
+            <div className="segmented-control" role="radiogroup" aria-label="Editor text size">
+              {FONT_SIZE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={settings.fontSize === opt.value}
+                  aria-label={`${opt.label} (${opt.px})`}
+                  data-px-tip={opt.px}
+                  className={`seg-btn seg-btn-compact seg-btn-has-tip ${
+                    settings.fontSize === opt.value ? 'is-active' : ''
+                  }`}
+                  onClick={() => onUpdateSettings({ fontSize: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={isThinFont}
+              aria-label="Thin font weight (400)"
+              data-px-tip="Weight 400"
+              className="font-toggle-btn seg-btn-has-tip"
+              onClick={() =>
+                onUpdateSettings({ fontWeight: isThinFont ? 'thick' : 'light' })
+              }
+            >
+              Thin
+            </button>
+            <button
+              type="button"
+              aria-pressed={isFlatFont}
+              aria-label="Flat font rendering (no depth or smoothing)"
+              data-px-tip="No depth/smoothing"
+              className="font-toggle-btn seg-btn-has-tip seg-btn-tip-end"
+              onClick={() => onUpdateSettings({ fontDepth: isFlatFont })}
+            >
+              Flat
+            </button>
           </div>
         </section>
 
