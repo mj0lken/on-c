@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: CalculatorSettings = {
   fontWeight: 'thick',
   fontDepth: true,
   answerColRatio: DEFAULT_ANSWER_COL_RATIO,
+  showMenuBarIcon: true,
   archiveRetentionDays: 30,
 };
 
@@ -123,6 +124,10 @@ export function loadSavedSettings(): CalculatorSettings {
           typeof parsed.answerColRatio === 'number'
             ? clampAnswerColRatio(parsed.answerColRatio)
             : DEFAULT_SETTINGS.answerColRatio,
+        showMenuBarIcon:
+          typeof parsed.showMenuBarIcon === 'boolean'
+            ? parsed.showMenuBarIcon
+            : DEFAULT_SETTINGS.showMenuBarIcon,
         archiveRetentionDays: retention,
         theme:
           savedScheme === 'light' || savedScheme === 'dark' || savedScheme === 'system'

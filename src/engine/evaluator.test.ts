@@ -55,6 +55,7 @@ const defaultSettings: CalculatorSettings = {
   fontWeight: 'thick',
   fontDepth: true,
   answerColRatio: 0.36,
+  showMenuBarIcon: true,
   archiveRetentionDays: 30,
 };
 
@@ -522,5 +523,6 @@ describe('on/c Numi evaluation engine', () => {
     expect(formatCompactCalcValue(smallUsd, sekSettings)).toBeNull();
     expect(formatCompactCalcValue(smallUsd, sekSettings, 5)).toBe('$19.3');
     expect(formatCompactCalcValue(smallUsd, sekSettings, 3)).toBe('$19');
+    expect(DEFAULT_SETTINGS.showMenuBarIcon).toBe(true);
   });
 });

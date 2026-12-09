@@ -338,3 +338,63 @@ test('draggable hairline resizes answer column and compacts huge answers while c
   const resetResultWidth = (await page.locator('.result-cell').first().boundingBox())!.width;
   expect(Math.abs(resetResultWidth - beforeResultWidth)).toBeLessThan(6);
 });
+
+test('menu bar icon toggle is desktop-only, defaults On, and syncs visibility to Tauri', async ({ page }) => {
+  // Hidden on web settings
+  await page.locator('[data-tour-target="settings-btn"]').click();
+  await expect(page.getByRole('radiogroup', { name: 'Show menu bar icon' })).toHaveCount(0);
+
+  // Visible in Tauri desktop runtime, defaults On, and calls set_menu_bar_icon_visible
+  const tauriPage = await page.context().newPage();
+  await tauriPage.addInitScript(() => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    (window as unknown as Record<string, unknown>).__MENU_BAR_CALLS__ = calls;
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } },
+      invoke: async (cmd: string, args: unknown) => {
+        calls.push({ cmd, args });
+        return null;
+      },
+    };
+  });
+  await tauriPage.goto('/app');
+  await tauriPage.locator('[data-tour-target="settings-btn"]').click();
+
+  const group = tauriPage.getByRole('radiogroup', { name: 'Show menu bar icon' });
+  const onBtn = group.getByRole('radio', { name: 'On' });
+  const offBtn = group.getByRole('radio', { name: 'Off' });
+  await expect(onBtn).toHaveAttribute('aria-checked', 'true');
+  await expect(offBtn).toHaveAttribute('aria-checked', 'false');
+
+  await offBtn.click();
+  await expect(offBtn).toHaveAttribute('aria-checked', 'true');
+  await expect
+    .poll(async () =>
+      tauriPage.evaluate(() =>
+        (
+          (window as unknown as Record<string, Array<{ cmd: string; args: { visible?: boolean } }>>)
+            .__MENU_BAR_CALLS__ ?? []
+        )
+          .filter((c) => c.cmd === 'set_menu_bar_icon_visible')
+          .map((c) => c.args.visible)
+      )
+    )
+    .toEqual([true, false]);
+
+  await onBtn.click();
+  await expect(onBtn).toHaveAttribute('aria-checked', 'true');
+  await expect
+    .poll(async () =>
+      tauriPage.evaluate(() =>
+        (
+          (window as unknown as Record<string, Array<{ cmd: string; args: { visible?: boolean } }>>)
+            .__MENU_BAR_CALLS__ ?? []
+        )
+          .filter((c) => c.cmd === 'set_menu_bar_icon_visible')
+          .map((c) => c.args.visible)
+      )
+    )
+    .toEqual([true, false, true]);
+
+  await tauriPage.close();
+});

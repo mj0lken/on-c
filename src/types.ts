@@ -17,6 +17,8 @@ export interface CalculatorSettings {
   fontDepth: boolean;
   /** Fraction of sheet width allocated to the right-hand answer column (0.22..0.68). */
   answerColRatio: number;
+  /** Desktop (Tauri) only: show macOS menu bar icon to open on/c. */
+  showMenuBarIcon: boolean;
   archiveRetentionDays: ArchiveRetentionDays;
 }
 

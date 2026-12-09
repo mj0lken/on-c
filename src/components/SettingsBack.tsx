@@ -85,6 +85,7 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
 
   const isThinFont = settings.fontWeight === 'light';
   const isFlatFont = settings.fontDepth === false;
+  const isMenuBarIconVisible = settings.showMenuBarIcon !== false;
 
   const activeArchives = archivedTabs
     .map((entry) => ({
@@ -338,7 +339,37 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
           </div>
         </section>
 
-        {/* 8. Version & Updates */}
+        {/* 8. Menu Bar Icon (Desktop / Tauri only) */}
+        {isTauri && (
+          <section className="setting-row">
+            <div className="setting-info">
+              <span className="setting-label">Menu Bar</span>
+              <span className="setting-desc">Show icon to open on/c</span>
+            </div>
+            <div className="segmented-control" role="radiogroup" aria-label="Show menu bar icon">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isMenuBarIconVisible}
+                className={`seg-btn seg-btn-compact ${isMenuBarIconVisible ? 'is-active' : ''}`}
+                onClick={() => onUpdateSettings({ showMenuBarIcon: true })}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!isMenuBarIconVisible}
+                className={`seg-btn seg-btn-compact ${!isMenuBarIconVisible ? 'is-active' : ''}`}
+                onClick={() => onUpdateSettings({ showMenuBarIcon: false })}
+              >
+                Off
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* 9. Version & Updates */}
         <section className="setting-row">
           <div className="setting-info">
             <span className="setting-label">Version</span>

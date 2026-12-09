@@ -189,6 +189,19 @@ export const App = forwardRef<AppHandle, AppProps>(
     }, [settings]);
 
     useEffect(() => {
+      if (!isTauri) return;
+      const visible = settings.showMenuBarIcon !== false;
+      void (async () => {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('set_menu_bar_icon_visible', { visible });
+        } catch {
+          // Ignore if Tauri IPC is unavailable (e.g. simulated desktop preview)
+        }
+      })();
+    }, [isTauri, settings.showMenuBarIcon]);
+
+    useEffect(() => {
       persistJson(ARCHIVED_TABS_KEY, archivedTabs);
     }, [archivedTabs]);
 
