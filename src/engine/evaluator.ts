@@ -90,6 +90,20 @@ function formatValueWithUnit(val: CalcValue, numStr: string, sign = ''): string 
   return `${sign}${numStr}`;
 }
 
+const DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const DATE_ONLY_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+
 export function formatCalcValue(val: CalcValue, settings: CalculatorSettings): string {
   if (val.displayBase && val.displayBase !== 'dec') {
     const n = Math.trunc(val.amount);
@@ -103,20 +117,7 @@ export function formatCalcValue(val: CalcValue, settings: CalculatorSettings): s
   if (val.kind === 'date') {
     const d = new Date(val.amount);
     const hasTime = d.getHours() !== 12 || d.getMinutes() !== 0;
-    if (hasTime) {
-      return d.toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    }
-    return d.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
+    return hasTime ? DATE_TIME_FORMATTER.format(d) : DATE_ONLY_FORMATTER.format(d);
   }
 
   if (val.kind === 'percent') {
@@ -236,14 +237,16 @@ export function evaluateSheet(
   rates: Record<string, number>,
   now?: Date
 ): EvaluatedRow[] {
-  // Pre-collect row-defined variables (`autoVar` and `assignedVar`) with their defining row indices
-  // so we can strictly block backward/forward references to current or later rows!
-  const varRowMap = new Map<string, number[]>();
+  // Pre-collect row-defined variables (`autoVar` and `assignedVar`) with their first/last defining
+  // row indices so we can strictly block backward/forward references in O(1) per variable.
+  const firstDefRowByVar = new Map<string, number>();
+  const lastDefRowByVar = new Map<string, number>();
   const registerRowVar = (name: string, rowIdx: number) => {
     const key = name.toLowerCase();
-    const list = varRowMap.get(key) ?? [];
-    list.push(rowIdx);
-    varRowMap.set(key, list);
+    if (!firstDefRowByVar.has(key)) {
+      firstDefRowByVar.set(key, rowIdx);
+    }
+    lastDefRowByVar.set(key, rowIdx);
   };
 
   for (let idx = 0; idx < rows.length; idx++) {
@@ -361,10 +364,10 @@ export function evaluateSheet(
 
     // Determine variables defined ONLY on current or future rows (`>= i`) and not yet in `activeVars`
     const forbiddenFutureVars = new Set<string>();
-    for (const [varKey, indices] of varRowMap.entries()) {
-      const hasEarlierDef = indices.some((idx) => idx < i) && activeVars.has(varKey);
-      const hasCurrentOrLaterDef = indices.some((idx) => idx >= i);
-      if (!hasEarlierDef && hasCurrentOrLaterDef) {
+    for (const [varKey, firstIdx] of firstDefRowByVar.entries()) {
+      const hasEarlierDef = firstIdx < i && activeVars.has(varKey);
+      const lastIdx = lastDefRowByVar.get(varKey) ?? firstIdx;
+      if (!hasEarlierDef && lastIdx >= i) {
         forbiddenFutureVars.add(varKey);
       }
     }

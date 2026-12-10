@@ -128,8 +128,8 @@ export const UNIT_CATEGORIES: UnitCategoryMeta[] = [
 
 export const UNIT_LIST_PUBLIC: readonly UnitDef[] = UNIT_LIST;
 
-export const UNITS_BY_ID: Record<string, UnitDef> = {};
-const ALIAS_MAP: Record<string, UnitDef> = {};
+export const UNITS_BY_ID: Record<string, UnitDef> = Object.create(null) as Record<string, UnitDef>;
+const ALIAS_MAP: Record<string, UnitDef> = Object.create(null) as Record<string, UnitDef>;
 
 for (const u of UNIT_LIST) {
   UNITS_BY_ID[u.id] = u;

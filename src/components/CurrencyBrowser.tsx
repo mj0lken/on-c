@@ -15,6 +15,7 @@ const COMMON_CURRENCIES = [
 ];
 
 const PINNED = [...MAJOR_CURRENCIES, ...CRYPTO_CURRENCIES, ...COMMON_CURRENCIES];
+const PINNED_SET = new Set(PINNED);
 /** Last code of each pinned tier gets a divider under it. */
 const GROUP_ENDS = new Set([
   MAJOR_CURRENCIES.at(-1),
@@ -22,12 +23,23 @@ const GROUP_ENDS = new Set([
   COMMON_CURRENCIES.at(-1),
 ]);
 
-const getSortedCurrencies = (): CurrencyInfo[] => [
-  ...PINNED.filter((c) => CURRENCIES[c]).map((c) => CURRENCIES[c]),
-  ...Object.values(CURRENCIES)
-    .filter((c) => !PINNED.includes(c.code))
-    .sort((a, b) => a.code.localeCompare(b.code)),
-];
+interface SearchableCurrency extends CurrencyInfo {
+  searchText: string;
+}
+
+const getSortedCurrencies = (): SearchableCurrency[] => {
+  const toEntry = (c: CurrencyInfo): SearchableCurrency => ({
+    ...c,
+    searchText: `${c.code} ${c.name} ${c.symbol}`.toLowerCase(),
+  });
+  return [
+    ...PINNED.filter((c) => Object.hasOwn(CURRENCIES, c)).map((c) => toEntry(CURRENCIES[c])),
+    ...Object.values(CURRENCIES)
+      .filter((c) => !PINNED_SET.has(c.code))
+      .sort((a, b) => a.code.localeCompare(b.code))
+      .map(toEntry),
+  ];
+};
 
 interface CurrencyBrowserProps {
   id?: string;
@@ -51,10 +63,8 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onC
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return sorted;
-    return sorted.filter((c) => {
-      const hay = `${c.code} ${c.name} ${c.symbol}`.toLowerCase();
-      return q.split(/\s+/).every((term) => hay.includes(term));
-    });
+    const terms = q.split(/\s+/);
+    return sorted.filter((c) => terms.every((term) => c.searchText.includes(term)));
   }, [query, sorted]);
 
   const selectedCode = value.toUpperCase();

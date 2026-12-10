@@ -70,9 +70,10 @@ export const TutorialCursor: React.FC<TutorialCursorProps> = ({ cursor, scopeRef
   // Recompute target coordinates when step target changes, after layout/popover paint, or on scroll/resize
   useEffect(() => {
     computeCoords();
+    let raf2: number | null = null;
     const raf1 = requestAnimationFrame(() => {
       computeCoords();
-      requestAnimationFrame(computeCoords);
+      raf2 = requestAnimationFrame(computeCoords);
     });
     const delayed = window.setTimeout(computeCoords, 120);
     const settled = window.setTimeout(computeCoords, 270);
@@ -80,6 +81,7 @@ export const TutorialCursor: React.FC<TutorialCursorProps> = ({ cursor, scopeRef
     if (!cursor.visible) {
       return () => {
         cancelAnimationFrame(raf1);
+        if (raf2 !== null) cancelAnimationFrame(raf2);
         window.clearTimeout(delayed);
         window.clearTimeout(settled);
       };
@@ -90,6 +92,7 @@ export const TutorialCursor: React.FC<TutorialCursorProps> = ({ cursor, scopeRef
     window.addEventListener('resize', onViewportChange, { passive: true });
     return () => {
       cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
       window.clearTimeout(delayed);
       window.clearTimeout(settled);
       window.removeEventListener('scroll', onViewportChange, { capture: true });

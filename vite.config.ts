@@ -47,6 +47,10 @@ function spaAppRoutePlugin(): Plugin {
     configResolved(config) {
       outDir = path.resolve(config.root, config.build.outDir);
     },
+    transformIndexHtml(html, ctx) {
+      if (!ctx.server) return html;
+      return html.replace("script-src 'self';", "script-src 'self' 'unsafe-inline';");
+    },
     closeBundle() {
       if (normalizedBase === './') return;
       const indexFile = path.join(outDir, 'index.html');

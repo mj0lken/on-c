@@ -1359,8 +1359,7 @@ class ExpressionParser {
       if (uL?.category === 'length' && uR?.category === 'length') {
         const rInL = convertUnitValue(right.amount, right.unit, left.unit);
         if (rInL !== null) {
-          const areaMap: Record<string, string> = { cm: 'cm2', m: 'm2', km: 'km2', in: 'in2', ft: 'ft2' };
-          const areaId = areaMap[left.unit];
+          const areaId = AREA_UNIT_MAP[left.unit];
           if (areaId) {
             return { kind: 'unit', amount: left.amount * rInL, unit: areaId };
           }
@@ -1426,6 +1425,11 @@ class ExpressionParser {
 function cleanTrigZero(n: number): number {
   return Math.abs(n) < 1e-12 ? 0 : n;
 }
+
+const AREA_UNIT_MAP: Record<string, string> = Object.assign(
+  Object.create(null) as Record<string, string>,
+  { cm: 'cm2', m: 'm2', km: 'km2', in: 'in2', ft: 'ft2' }
+);
 
 const KNOWN_KEYWORDS_AND_BASES = new Set([
   'in',

@@ -15,39 +15,11 @@
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://mj0lken.github.io/on-c/" />
     <meta name="color-scheme" content="light dark" />
-    <script>
-      try {
-        var isTauri = '__TAURI_INTERNALS__' in window;
-        var cleanPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
-        var isAppRoute =
-          /(?:^|\/)app$/.test(cleanPath) ||
-          /[?&]mode=app(?:&|$)/.test(window.location.search || '');
-        var resolved = 'light';
-        if (isTauri) {
-          var calcSaved = localStorage.getItem('onc-calc-color-scheme');
-          resolved =
-            calcSaved === 'system'
-              ? 'light dark'
-              : calcSaved === 'light'
-                ? 'light'
-                : 'dark';
-        } else if (isAppRoute) {
-          var pageSaved = localStorage.getItem('onc-page-color-scheme');
-          if (pageSaved === 'dark' || pageSaved === 'light') {
-            resolved = pageSaved;
-          } else {
-            var webCalc = localStorage.getItem('onc-calc-color-scheme');
-            resolved = webCalc === 'light' ? 'dark' : 'light';
-          }
-        }
-        document.querySelector('meta[name="color-scheme"]').content = resolved;
-        var osDark =
-          window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-        var effectiveScheme =
-          resolved === 'light dark' ? (osDark ? 'dark' : 'light') : resolved;
-        document.documentElement.setAttribute('data-color-scheme', effectiveScheme);
-      } catch (e) {}
-    </script>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' asset: http://asset.localhost data:; connect-src 'self' ipc: http://ipc.localhost https://open.er-api.com https://api.coinbase.com; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <script src="%BASE_URL%theme-init.js"></script>
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
     <title>on/c — Simply. Math</title>
   </head>

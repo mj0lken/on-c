@@ -105,6 +105,9 @@ export function isCharCommand(raw: string): boolean {
   return /^\s*\/char\s*$/i.test(raw);
 }
 
+const HIGHLIGHT_CACHE = new Map<string, HighlightSpan[]>();
+const MAX_HIGHLIGHT_CACHE = 512;
+
 /**
  * Produces a lossless array of HighlightSpans whose concatenated text equals `line` exactly.
  */
@@ -115,20 +118,35 @@ export function highlightLine(
 ): HighlightSpan[] {
   if (line.length === 0) return [];
 
+  const varsSig =
+    knownVariables.size === 0 ? '' : Array.from(knownVariables).sort().join(',');
+  const cacheKey = `${defaultCurrency}\0${varsSig}\0${line}`;
+  const cached = HIGHLIGHT_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const storeCache = (result: HighlightSpan[]): HighlightSpan[] => {
+    if (HIGHLIGHT_CACHE.size >= MAX_HIGHLIGHT_CACHE) {
+      const oldestKey = HIGHLIGHT_CACHE.keys().next().value;
+      if (oldestKey !== undefined) HIGHLIGHT_CACHE.delete(oldestKey);
+    }
+    HIGHLIGHT_CACHE.set(cacheKey, result);
+    return result;
+  };
+
   if (isSeparatorLine(line)) {
-    return [{ type: 'separator', text: line }];
+    return storeCache([{ type: 'separator', text: line }]);
   }
 
   if (isHelpCommand(line) || isUnitsCommand(line) || isCharCommand(line)) {
-    return [{ type: 'command', text: line }];
+    return storeCache([{ type: 'command', text: line }]);
   }
 
   if (/^\s*#/.test(line)) {
-    return [{ type: 'heading', text: line }];
+    return storeCache([{ type: 'heading', text: line }]);
   }
 
   if (/^\s*\/\//.test(line)) {
-    return [{ type: 'comment', text: line }];
+    return storeCache([{ type: 'comment', text: line }]);
   }
 
   const spans: HighlightSpan[] = [];
@@ -329,5 +347,5 @@ export function highlightLine(
     pushSpan('comment', commentPart);
   }
 
-  return spans;
+  return storeCache(spans);
 }

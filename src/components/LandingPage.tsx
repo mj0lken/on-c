@@ -107,6 +107,7 @@ export const LandingPage: React.FC = () => {
   );
 
   const copyTimerRef = useRef<number | null>(null);
+  const privacyCloseTimerRef = useRef<number | null>(null);
   const lastCopyMessageRef = useRef<string>('');
   const resizeDragRef = useRef<{
     pointerId: number;
@@ -182,6 +183,10 @@ export const LandingPage: React.FC = () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (privacyCloseTimerRef.current !== null) {
+        window.clearTimeout(privacyCloseTimerRef.current);
+      }
+      resizeDragRef.current = null;
     };
   }, []);
 
@@ -268,7 +273,15 @@ export const LandingPage: React.FC = () => {
     if (animations.length > 0) {
       await Promise.race([
         Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((r) => window.setTimeout(r, 600)),
+        new Promise<void>((resolve) => {
+          if (privacyCloseTimerRef.current !== null) {
+            window.clearTimeout(privacyCloseTimerRef.current);
+          }
+          privacyCloseTimerRef.current = window.setTimeout(() => {
+            privacyCloseTimerRef.current = null;
+            resolve();
+          }, 600);
+        }),
       ]);
     }
     if (el.hasAttribute('data-closing')) {

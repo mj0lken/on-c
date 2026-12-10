@@ -8,7 +8,11 @@ export interface CurrencyInfo {
   fallbackPerUsd: number;
 }
 
-export const CURRENCIES: Record<string, CurrencyInfo> = {
+function createSafeRecord<T>(entries: Record<string, T>): Record<string, T> {
+  return Object.assign(Object.create(null) as Record<string, T>, entries);
+}
+
+export const CURRENCIES: Record<string, CurrencyInfo> = createSafeRecord<CurrencyInfo>({
   USD: { code: 'USD', symbol: '$', symbolPosition: 'prefix', name: 'US Dollar', decimals: 2, fallbackPerUsd: 1 },
   EUR: { code: 'EUR', symbol: '€', symbolPosition: 'prefix', name: 'Euro', decimals: 2, fallbackPerUsd: 0.92 },
   GBP: { code: 'GBP', symbol: '£', symbolPosition: 'prefix', name: 'British Pound', decimals: 2, fallbackPerUsd: 0.79 },
@@ -44,9 +48,9 @@ export const CURRENCIES: Record<string, CurrencyInfo> = {
   BTC: { code: 'BTC', symbol: '₿', symbolPosition: 'prefix', name: 'Bitcoin', decimals: 6, fallbackPerUsd: 1 / 88000 },
   ETH: { code: 'ETH', symbol: 'Ξ', symbolPosition: 'prefix', name: 'Ethereum', decimals: 5, fallbackPerUsd: 1 / 3100 },
   SOL: { code: 'SOL', symbol: 'SOL', symbolPosition: 'code', name: 'Solana', decimals: 4, fallbackPerUsd: 1 / 210 },
-};
+});
 
-const WORD_ALIASES: Record<string, string> = {
+const WORD_ALIASES: Record<string, string> = createSafeRecord<string>({
   dollar: 'USD',
   dollars: 'USD',
   usd: 'USD',
@@ -115,9 +119,9 @@ const WORD_ALIASES: Record<string, string> = {
   ethereum: 'ETH',
   sol: 'SOL',
   solana: 'SOL',
-};
+});
 
-export const SYMBOL_TO_CURRENCY: Record<string, string> = {
+export const SYMBOL_TO_CURRENCY: Record<string, string> = createSafeRecord<string>({
   'CA$': 'CAD',
   'A$': 'AUD',
   'NZ$': 'NZD',
@@ -141,17 +145,17 @@ export const SYMBOL_TO_CURRENCY: Record<string, string> = {
   'Ξ': 'ETH',
   zł: 'PLN',
   Kč: 'CZK',
-};
+});
 
 export function resolveCurrency(token: string, defaultCurrency = 'USD'): string | null {
-  if (SYMBOL_TO_CURRENCY[token]) {
+  if (Object.hasOwn(SYMBOL_TO_CURRENCY, token)) {
     if (token === '$' && ['CAD', 'AUD', 'NZD', 'HKD', 'SGD', 'MXN', 'TWD'].includes(defaultCurrency)) {
       return defaultCurrency;
     }
     return SYMBOL_TO_CURRENCY[token];
   }
   const upper = token.toUpperCase();
-  if (CURRENCIES[upper]) {
+  if (Object.hasOwn(CURRENCIES, upper)) {
     // Auto-registered ISO codes (e.g. ALL, TOP, CUP) collide with words, so require exact uppercase.
     if (DYNAMIC_CODES.has(upper) && token !== upper) return null;
     return upper;
@@ -163,7 +167,7 @@ export function resolveCurrency(token: string, defaultCurrency = 'USD'): string 
     }
     return 'SEK';
   }
-  return WORD_ALIASES[lower] ?? null;
+  return Object.hasOwn(WORD_ALIASES, lower) ? WORD_ALIASES[lower] : null;
 }
 
 /** ISO codes added at runtime from the FX feed (not in the curated CURRENCIES table). */
@@ -243,8 +247,14 @@ export function getInitialRates(persist = true): ExchangeRatesState {
       };
       if (parsed && parsed.rates && typeof parsed.rates.EUR === 'number') {
         registerCurrencies(Object.keys(parsed.rates));
+        const safeRates = createSafeRecord<number>(base);
+        for (const [k, v] of Object.entries(parsed.rates)) {
+          if (/^[A-Z]{3}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+            safeRates[k] = v;
+          }
+        }
         return {
-          rates: { ...base, ...parsed.rates },
+          rates: safeRates,
           updatedAt: parsed.updatedAt,
           nextUpdateAt: parsed.nextUpdateAt ?? null,
           source: 'cached',
@@ -307,9 +317,11 @@ export async function fetchLiveExchangeRates(
     if (!data.rates || typeof data.rates.EUR !== 'number') return null;
 
     registerCurrencies(Object.keys(data.rates));
-    const merged: Record<string, number> = {};
+    const merged: Record<string, number> = Object.create(null) as Record<string, number>;
     for (const [code, info] of Object.entries(CURRENCIES)) {
-      merged[code] = crypto[code] ?? data.rates[code] ?? info.fallbackPerUsd;
+      const cryptoRate = Object.hasOwn(crypto, code) ? crypto[code] : undefined;
+      const fiatRate = Object.hasOwn(data.rates, code) ? data.rates[code] : undefined;
+      merged[code] = cryptoRate ?? fiatRate ?? info.fallbackPerUsd;
     }
     const now = Date.now();
     const updatedAt = new Date(now).toISOString();
@@ -345,8 +357,14 @@ export function convertCurrency(
   const from = fromCode.toUpperCase();
   const to = toCode.toUpperCase();
   if (from === to) return amount;
-  const fromRate = rates[from] ?? CURRENCIES[from]?.fallbackPerUsd ?? 1;
-  const toRate = rates[to] ?? CURRENCIES[to]?.fallbackPerUsd ?? 1;
+  const fromRate =
+    (Object.hasOwn(rates, from) ? rates[from] : undefined) ??
+    (Object.hasOwn(CURRENCIES, from) ? CURRENCIES[from].fallbackPerUsd : undefined) ??
+    1;
+  const toRate =
+    (Object.hasOwn(rates, to) ? rates[to] : undefined) ??
+    (Object.hasOwn(CURRENCIES, to) ? CURRENCIES[to].fallbackPerUsd : undefined) ??
+    1;
   const inUsd = amount / fromRate;
   return inUsd * toRate;
 }

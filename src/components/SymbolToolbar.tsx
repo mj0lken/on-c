@@ -12,6 +12,13 @@ import { createPortal } from 'react-dom';
 import { MATH_SYMBOLS, MathSymbolItem } from '../data/mathSymbols';
 import { useToolbarFocusFallback } from '../hooks/useToolbarFocusFallback';
 
+const SYMBOL_SEARCH_TEXT = new Map<string, string>(
+  MATH_SYMBOLS.map((item) => [
+    item.id,
+    [item.glyph, item.name, item.example, ...item.keywords].join(' ').toLowerCase(),
+  ])
+);
+
 export interface SymbolToolbarHandle {
   openPicker: (options?: { focusSearch?: boolean }) => void;
   closePicker: () => void;
@@ -57,13 +64,18 @@ export const SymbolToolbar = forwardRef<SymbolToolbarHandle, SymbolToolbarProps>
     const filteredSymbols = useMemo(() => {
       const q = query.trim().toLowerCase();
       if (!q) return MATH_SYMBOLS;
+      const terms = q.split(/\s+/);
       return MATH_SYMBOLS.filter((item) => {
-        const hay = [item.glyph, item.name, item.example, ...item.keywords]
-          .join(' ')
-          .toLowerCase();
-        return q.split(/\s+/).every((term) => hay.includes(term));
+        const hay = SYMBOL_SEARCH_TEXT.get(item.id) ?? '';
+        return terms.every((term) => hay.includes(term));
       });
     }, [query]);
+
+    if (!isOpen || !portalTarget) {
+      itemRefs.current.length = 0;
+    } else if (itemRefs.current.length > filteredSymbols.length) {
+      itemRefs.current.length = filteredSymbols.length;
+    }
 
     const firstCurrencyIndex = filteredSymbols.findIndex((s) => s.keywords.includes('currency'));
 

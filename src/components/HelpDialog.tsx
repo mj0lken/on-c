@@ -12,6 +12,22 @@ import { useToolbarFocusFallback } from '../hooks/useToolbarFocusFallback';
 import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade';
 import { HelpCategoryId, HelpItem } from '../types';
 
+const HELP_SEARCH_TEXT = new Map<string, string>(
+  HELP_ITEMS.map((item) => [
+    item.id,
+    [
+      item.title,
+      item.syntax,
+      item.exampleInput,
+      item.exampleOutput,
+      item.description,
+      ...item.keywords,
+    ]
+      .join(' ')
+      .toLowerCase(),
+  ])
+);
+
 export interface HelpDialogHandle {
   setDemoFilter: (query: string, categories?: HelpCategoryId[]) => void;
 }
@@ -141,22 +157,14 @@ export const HelpDialog = forwardRef<HelpDialogHandle, HelpDialogProps>(
 
     const filteredItems = useMemo(() => {
       const q = query.trim().toLowerCase();
+      const terms = q ? q.split(/\s+/) : null;
       return HELP_ITEMS.filter((item) => {
         if (selectedCategories.size > 0 && !selectedCategories.has(item.category)) {
           return false;
         }
-        if (!q) return true;
-        const haystack = [
-          item.title,
-          item.syntax,
-          item.exampleInput,
-          item.exampleOutput,
-          item.description,
-          ...item.keywords,
-        ]
-          .join(' ')
-          .toLowerCase();
-        return q.split(/\s+/).every((term) => haystack.includes(term));
+        if (!terms) return true;
+        const haystack = HELP_SEARCH_TEXT.get(item.id) ?? '';
+        return terms.every((term) => haystack.includes(term));
       });
     }, [query, selectedCategories]);
 

@@ -193,7 +193,17 @@ export const App = forwardRef<AppHandle, AppProps>(
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = window.setTimeout(() => {
         setToastMessage(null);
+        toastTimerRef.current = null;
       }, 2200);
+    }, []);
+
+    useEffect(() => {
+      return () => {
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = null;
+        }
+      };
     }, []);
 
     const {
@@ -231,10 +241,61 @@ export const App = forwardRef<AppHandle, AppProps>(
       return () => window.removeEventListener('storage', onStorage);
     }, [persistSession]);
 
+    const pendingTabsPersistRef = useRef<CalculatorTab[] | null>(null);
+    const tabsPersistTimerRef = useRef<number | null>(null);
+
+    const flushPendingTabsPersist = useCallback(() => {
+      if (tabsPersistTimerRef.current !== null) {
+        window.clearTimeout(tabsPersistTimerRef.current);
+        tabsPersistTimerRef.current = null;
+      }
+      if (pendingTabsPersistRef.current !== null) {
+        persistJson(TABS_STORAGE_KEY, pendingTabsPersistRef.current);
+        pendingTabsPersistRef.current = null;
+      }
+    }, []);
+
+    useEffect(() => {
+      if (!persistSession) {
+        pendingTabsPersistRef.current = null;
+        if (tabsPersistTimerRef.current !== null) {
+          window.clearTimeout(tabsPersistTimerRef.current);
+          tabsPersistTimerRef.current = null;
+        }
+        return;
+      }
+      pendingTabsPersistRef.current = tabs;
+      if (tabsPersistTimerRef.current !== null) {
+        window.clearTimeout(tabsPersistTimerRef.current);
+      }
+      tabsPersistTimerRef.current = window.setTimeout(flushPendingTabsPersist, 150);
+    }, [tabs, persistSession, flushPendingTabsPersist]);
+
     useEffect(() => {
       if (!persistSession) return;
-      persistJson(TABS_STORAGE_KEY, tabs);
-    }, [tabs, persistSession]);
+      const onVisibilityChange = () => {
+        if (document.visibilityState === 'hidden') flushPendingTabsPersist();
+      };
+      window.addEventListener('pagehide', flushPendingTabsPersist);
+      window.addEventListener('beforeunload', flushPendingTabsPersist);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      return () => {
+        flushPendingTabsPersist();
+        window.removeEventListener('pagehide', flushPendingTabsPersist);
+        window.removeEventListener('beforeunload', flushPendingTabsPersist);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      };
+    }, [persistSession, flushPendingTabsPersist]);
+
+    useEffect(() => {
+      const openIds = new Set(tabs.map((t) => t.id));
+      for (const id of undoStacksRef.current.keys()) {
+        if (!openIds.has(id)) undoStacksRef.current.delete(id);
+      }
+      for (const id of redoStacksRef.current.keys()) {
+        if (!openIds.has(id)) redoStacksRef.current.delete(id);
+      }
+    }, [tabs]);
 
     useEffect(() => {
       if (!persistSession) return;

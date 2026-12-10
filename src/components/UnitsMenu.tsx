@@ -22,6 +22,7 @@ interface UnitEntry {
   name: string;
   aliases: string;
   category: CategoryId;
+  searchText: string;
 }
 
 const CATEGORIES: Array<{ id: CategoryId; label: string; example: string }> = [
@@ -36,31 +37,73 @@ const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label])
 >;
 
 const BASE_ENTRIES: UnitEntry[] = [
-  { key: 'hex', symbol: 'hex', name: 'Hexadecimal', aliases: '0xFF · in hex', category: 'bases' },
-  { key: 'bin', symbol: 'bin', name: 'Binary', aliases: '0b1010 · in binary', category: 'bases' },
-  { key: 'oct', symbol: 'oct', name: 'Octal', aliases: '0o17 · in octal', category: 'bases' },
+  {
+    key: 'hex',
+    symbol: 'hex',
+    name: 'Hexadecimal',
+    aliases: '0xFF · in hex',
+    category: 'bases',
+    searchText: `hex hexadecimal 0xff · in hex ${CATEGORY_LABEL.bases}`.toLowerCase(),
+  },
+  {
+    key: 'bin',
+    symbol: 'bin',
+    name: 'Binary',
+    aliases: '0b1010 · in binary',
+    category: 'bases',
+    searchText: `bin binary 0b1010 · in binary ${CATEGORY_LABEL.bases}`.toLowerCase(),
+  },
+  {
+    key: 'oct',
+    symbol: 'oct',
+    name: 'Octal',
+    aliases: '0o17 · in octal',
+    category: 'bases',
+    searchText: `oct octal 0o17 · in octal ${CATEGORY_LABEL.bases}`.toLowerCase(),
+  },
 ];
 
-const buildEntries = (): UnitEntry[] => [
-  ...UNIT_CATEGORIES.flatMap((cat) =>
-    UNIT_LIST_PUBLIC.filter((u) => u.category === cat.id).map((u) => ({
-      key: `${cat.id}-${u.id}`,
+const STATIC_UNIT_ENTRIES: UnitEntry[] = (() => {
+  const byCategory = new Map<string, UnitEntry[]>();
+  for (const cat of UNIT_CATEGORIES) {
+    byCategory.set(cat.id, []);
+  }
+  for (const u of UNIT_LIST_PUBLIC) {
+    const bucket = byCategory.get(u.category);
+    if (!bucket) continue;
+    const name = unitDisplayName(u);
+    const aliases = [...new Set(u.aliases.filter((a) => a !== u.symbol && a.length <= 12))]
+      .slice(0, 4)
+      .join(', ');
+    const category = u.category as CategoryId;
+    bucket.push({
+      key: `${u.category}-${u.id}`,
       symbol: u.symbol,
-      name: unitDisplayName(u),
-      aliases: [...new Set(u.aliases.filter((a) => a !== u.symbol && a.length <= 12))]
-        .slice(0, 4)
-        .join(', '),
-      category: cat.id as CategoryId,
-    }))
-  ),
-  ...BASE_ENTRIES,
-  ...Object.values(CURRENCIES).map((c) => ({
-    key: `currency-${c.code}`,
-    symbol: c.code,
-    name: c.name,
-    aliases: c.symbol !== c.code ? c.symbol : '',
-    category: 'currency' as CategoryId,
-  })),
+      name,
+      aliases,
+      category,
+      searchText: `${u.symbol} ${name} ${aliases} ${CATEGORY_LABEL[category]}`.toLowerCase(),
+    });
+  }
+  return [
+    ...UNIT_CATEGORIES.flatMap((cat) => byCategory.get(cat.id) ?? []),
+    ...BASE_ENTRIES,
+  ];
+})();
+
+const buildEntries = (): UnitEntry[] => [
+  ...STATIC_UNIT_ENTRIES,
+  ...Object.values(CURRENCIES).map((c) => {
+    const aliases = c.symbol !== c.code ? c.symbol : '';
+    return {
+      key: `currency-${c.code}`,
+      symbol: c.code,
+      name: c.name,
+      aliases,
+      category: 'currency' as CategoryId,
+      searchText: `${c.code} ${c.name} ${aliases} ${CATEGORY_LABEL.currency}`.toLowerCase(),
+    };
+  }),
 ];
 
 /** `/units` reference: searchable, category-filtered list of convertible units; click inserts at cursor, copy icon copies. */
@@ -145,13 +188,19 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
 
     const filtered = useMemo(() => {
       const q = query.trim().toLowerCase();
+      const terms = q ? q.split(/\s+/) : null;
       return entries.filter((e) => {
         if (active && e.category !== active) return false;
-        if (!q) return true;
-        const hay = `${e.symbol} ${e.name} ${e.aliases} ${CATEGORY_LABEL[e.category]}`.toLowerCase();
-        return q.split(/\s+/).every((t) => hay.includes(t));
+        if (!terms) return true;
+        return terms.every((t) => e.searchText.includes(t));
       });
     }, [entries, query, active]);
+
+    if (!isOpen || !portalTarget) {
+      itemRefs.current.length = 0;
+    } else if (itemRefs.current.length > filtered.length) {
+      itemRefs.current.length = filtered.length;
+    }
 
     useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
 

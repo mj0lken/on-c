@@ -52,7 +52,18 @@ export function formatSheetAsMarkdown(
       return `${left.padEnd(padWidth, ' ')} = ${right}`;
     });
 
-    blocks.push(['```text', ...rendered, '```'].join('\n'));
+    let maxBackticks = 0;
+    for (const line of rendered) {
+      const runs = line.match(/`+/g);
+      if (runs) {
+        for (const run of runs) {
+          if (run.length > maxBackticks) maxBackticks = run.length;
+        }
+      }
+    }
+    const fence = '`'.repeat(Math.max(3, maxBackticks + 1));
+
+    blocks.push([`${fence}text`, ...rendered, fence].join('\n'));
     calcLines = [];
   };
 
@@ -114,11 +125,21 @@ export function formatSheetAsMarkdown(
   return blocks.join('\n\n') + '\n';
 }
 
-function escapeCsvCell(val: string): string {
-  if (/[",\r\n]/.test(val)) {
-    return `"${val.replace(/"/g, '""')}"`;
+function neutralizeCsvFormula(val: string): string {
+  if (val.length === 0) return val;
+  if (/^-(?:\d+(?:\.\d+)?|\.\d+)$/.test(val)) return val;
+  if (/^(?:[=+\-@\t\r]|\s+[=+\-@])/.test(val)) {
+    return `'${val}`;
   }
   return val;
+}
+
+function escapeCsvCell(val: string): string {
+  const safe = neutralizeCsvFormula(val);
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
 }
 
 /**

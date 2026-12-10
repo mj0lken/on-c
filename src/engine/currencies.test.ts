@@ -48,4 +48,10 @@ describe('runtime-registered currencies', () => {
     // curated currencies keep case-insensitive matching
     expect(resolveCurrency('sek')).toBe('SEK');
   });
+
+  it('guards against Object.prototype property names', () => {
+    for (const key of ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty']) {
+      expect(resolveCurrency(key)).toBeNull();
+    }
+  });
 });

@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS } from './storage';
 import { highlightLine, isUnitsCommand } from './tokenizer';
 import {
   convertUnitValue,
+  resolveUnit,
   UNIT_CATEGORIES,
   UNIT_LIST_PUBLIC,
   UNITS_BY_ID,
@@ -243,6 +244,14 @@ describe('exhaustive unit & conversion coverage', () => {
     for (const expr of invalid) {
       const res = evalOne(expr);
       expect(res.value, `${expr} should not convert`).toBeNull();
+    }
+  });
+
+  it('guards unit lookups against Object.prototype property names', () => {
+    for (const key of ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty']) {
+      expect(resolveUnit(key)).toBeNull();
+      expect(convertUnitValue(10, key, 'm')).toBeNull();
+      expect(convertUnitValue(10, 'm', key)).toBeNull();
     }
   });
 

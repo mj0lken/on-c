@@ -196,6 +196,8 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
   const copiedTimerRef = useRef<number | null>(null);
   const rejectedTimerRef = useRef<number | null>(null);
   const syncingHeightsRef = useRef(false);
+  const measuredRowTextRef = useRef<Map<string, string>>(new Map());
+  const lastLayoutSigRef = useRef<string>('');
   const userScrolledAwayRef = useRef(false);
 
   const isStarterOnlySheet = rows.length === 1 && rows[0].text.length === 0;
@@ -229,26 +231,59 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     syncScrollFades();
   }, [syncScrollFades]);
 
-  const syncRowHeights = useCallback(() => {
+  const syncRowHeights = useCallback((forceAll = false) => {
     if (syncingHeightsRef.current) return;
     syncingHeightsRef.current = true;
     try {
-      for (const ta of inputRefs.current.values()) {
+      const measured = measuredRowTextRef.current;
+      for (const id of measured.keys()) {
+        if (!inputRefs.current.has(id)) {
+          measured.delete(id);
+        }
+      }
+
+      const dirty: Array<{
+        rowId: string;
+        ta: HTMLTextAreaElement;
+        cell: HTMLElement;
+        hl: HTMLElement;
+      }> = [];
+
+      for (const [rowId, ta] of inputRefs.current.entries()) {
         if (ta.scrollTop !== 0) {
           ta.scrollTop = 0;
         }
+        if (!forceAll && measured.get(rowId) === ta.value) continue;
         const cell = ta.parentElement;
         const hl = cell?.querySelector<HTMLElement>('.expr-highlight-layer');
         if (!cell || !hl) continue;
-        if (cell.style.minHeight) {
-          cell.style.minHeight = '';
+        dirty.push({ rowId, ta, cell, hl });
+      }
+
+      if (dirty.length === 0) return;
+
+      // Pass 1 (writes): clear any previous minHeight before reading
+      for (const item of dirty) {
+        if (item.cell.style.minHeight) {
+          item.cell.style.minHeight = '';
         }
-        const taH = ta.scrollHeight;
-        const hlH = hl.offsetHeight;
+      }
+
+      // Pass 2 (reads): batch-measure in a single layout pass
+      const heights = dirty.map((item) => ({
+        taH: item.ta.scrollHeight,
+        hlH: item.hl.offsetHeight,
+      }));
+
+      // Pass 3 (writes): apply needed minHeight and record measured text
+      for (let i = 0; i < dirty.length; i++) {
+        const item = dirty[i];
+        const { taH, hlH } = heights[i];
         const nextMin = taH > hlH ? `${taH}px` : '';
-        if (cell.style.minHeight !== nextMin) {
-          cell.style.minHeight = nextMin;
+        if (item.cell.style.minHeight !== nextMin) {
+          item.cell.style.minHeight = nextMin;
         }
+        measured.set(item.rowId, item.ta.value);
       }
     } finally {
       syncingHeightsRef.current = false;
@@ -256,14 +291,21 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
   }, []);
 
   useLayoutEffect(() => {
-    syncRowHeights();
-    syncScrollFades();
     const widthEl = scrollerRef.current ?? paneRef.current;
+    const nextWidth = widthEl ? widthEl.clientWidth || 490 : sheetWidth;
     if (widthEl) {
-      setSheetWidth(widthEl.clientWidth || 490);
+      setSheetWidth(nextWidth);
     }
+    const layoutSig = `${tabId}|${nextWidth}|${Math.round(divider.liveRatio * 1000)}|${settings.fontSize}|${settings.fontWeight}`;
+    const layoutChanged = layoutSig !== lastLayoutSigRef.current;
+    lastLayoutSigRef.current = layoutSig;
+
+    syncRowHeights(layoutChanged);
+    syncScrollFades();
+
+    if (!layoutChanged) return;
     const raf = requestAnimationFrame(() => {
-      syncRowHeights();
+      syncRowHeights(true);
       syncScrollFades();
     });
     return () => cancelAnimationFrame(raf);
@@ -271,6 +313,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     rows,
     evaluatedRows,
     tabId,
+    sheetWidth,
     divider.liveRatio,
     settings.fontSize,
     settings.fontWeight,
@@ -285,7 +328,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     if (!pane || !scroller || !container || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       setSheetWidth(scroller.clientWidth || pane.clientWidth || 490);
-      syncRowHeights();
+      syncRowHeights(true);
       syncScrollFades();
     });
     ro.observe(pane);
@@ -319,19 +362,19 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     const len = rows[lastIdx]?.text.length ?? 0;
     setFocusedRowIndex(lastIdx);
     cursorRef.current = { rowIndex: lastIdx, start: len, end: len };
-    syncRowHeights();
+    syncRowHeights(true);
     scrollToBottom();
 
     let cancelled = false;
     const raf = requestAnimationFrame(() => {
       if (cancelled || userScrolledAwayRef.current) return;
-      syncRowHeights();
+      syncRowHeights(true);
       scrollToBottom();
     });
     if (typeof document !== 'undefined' && document.fonts?.ready) {
       void document.fonts.ready.then(() => {
         if (cancelled || userScrolledAwayRef.current) return;
-        syncRowHeights();
+        syncRowHeights(true);
         scrollToBottom();
       });
     }
