@@ -545,4 +545,39 @@ describe('on/c Numi evaluation engine', () => {
     expect(formatCompactCalcValue(smallUsd, sekSettings, 3)).toBe('$19');
     expect(DEFAULT_SETTINGS.showMenuBarIcon).toBe(true);
   });
+
+  it('guards gcd and lcm against non-finite inputs and intermediate overflows while preserving finite results', () => {
+    const validRows = makeRows([
+      'gcd(12, 18)',
+      'gcd(0, 0)',
+      'gcd(-12, 18)',
+      'lcm(0, 5)',
+      'lcm(4, 6)',
+      'lcm(-4, 6)',
+      'lcm(4, 6, 8)',
+    ]);
+    const validRes = evaluateSheet(validRows, defaultSettings, fixedRates);
+    expect(validRes[0].formatted).toBe('6');
+    expect(validRes[1].formatted).toBe('0');
+    expect(validRes[2].formatted).toBe('6');
+    expect(validRes[3].formatted).toBe('0');
+    expect(validRes[4].formatted).toBe('12');
+    expect(validRes[5].formatted).toBe('12');
+    expect(validRes[6].formatted).toBe('24');
+
+    const nonFiniteRows = makeRows([
+      'gcd(1e309, 1)',
+      'lcm(1e309, 1)',
+      'gcd(171!, 1)',
+      'gcd(fact(-1), 1)',
+      'gcd(2^1024, 1)',
+      'lcm(1e200, 1e200, 2)',
+      '1e305M',
+    ]);
+    const nonFiniteRes = evaluateSheet(nonFiniteRows, defaultSettings, fixedRates);
+    for (const row of nonFiniteRes) {
+      expect(row.value).toBeNull();
+      expect(row.formatted).toBeNull();
+    }
+  });
 });
