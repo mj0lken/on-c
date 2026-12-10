@@ -110,7 +110,7 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     const hexMatch = /^0x([0-9a-fA-F_]+)/i.exec(rest);
     if (hexMatch) {
       const val = parseInt(hexMatch[1].replace(/_/g, ''), 16);
-      if (Number.isNaN(val)) return null;
+      if (!Number.isFinite(val)) return null;
       tokens.push({ kind: 'num', value: val });
       i += hexMatch[0].length;
       continue;
@@ -118,7 +118,7 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     const binMatch = /^0b([01_]+)/i.exec(rest);
     if (binMatch) {
       const val = parseInt(binMatch[1].replace(/_/g, ''), 2);
-      if (Number.isNaN(val)) return null;
+      if (!Number.isFinite(val)) return null;
       tokens.push({ kind: 'num', value: val });
       i += binMatch[0].length;
       continue;
@@ -126,7 +126,7 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     const octMatch = /^0o([0-7_]+)/i.exec(rest);
     if (octMatch) {
       const val = parseInt(octMatch[1].replace(/_/g, ''), 8);
-      if (Number.isNaN(val)) return null;
+      if (!Number.isFinite(val)) return null;
       tokens.push({ kind: 'num', value: val });
       i += octMatch[0].length;
       continue;
@@ -140,14 +140,16 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     if (numMatch) {
       const cleaned = numMatch[0].replace(/[,_ \u00A0\u202F]/g, '');
       const val = Number(cleaned);
-      if (Number.isNaN(val)) return null;
+      if (!Number.isFinite(val)) return null;
       tokens.push({ kind: 'num', value: val });
       i += numMatch[0].length;
       // Optional compact magnitude suffix like 5k, 2.5M when attached directly with NO space (avoiding `5m` = meters or `5b` = bits; allow `k` only if not `km`/`kg`/`kb`/`kph`/`kib`)
       const afterNum = src.slice(i);
       if (/^[kM]\b/.test(afterNum) && !/^(?:km|kg|kb|kib|kph|kn|kt)\b/i.test(afterNum)) {
         const mag = afterNum[0] === 'k' ? 1e3 : 1e6;
-        tokens[tokens.length - 1] = { kind: 'num', value: val * mag };
+        const scaled = val * mag;
+        if (!Number.isFinite(scaled)) return null;
+        tokens[tokens.length - 1] = { kind: 'num', value: scaled };
         i += 1;
       }
       continue;
@@ -269,14 +271,15 @@ function factorial(n: number): number {
 }
 
 function gcdTwo(a: number, b: number): number {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
   let x = Math.abs(Math.trunc(a));
   let y = Math.abs(Math.trunc(b));
-  while (y !== 0) {
+  while (y !== 0 && Number.isFinite(y)) {
     const t = y;
     y = x % y;
     x = t;
   }
-  return x;
+  return Number.isFinite(x) ? x : NaN;
 }
 
 class ExpressionParser {
@@ -844,15 +847,29 @@ class ExpressionParser {
         return { ...args[0], amount: Math.trunc(x) };
       case 'fact':
         return makeNumber(factorial(x));
-      case 'gcd':
-        if (args.length < 2) return null;
-        return makeNumber(args.reduce((acc, cur) => gcdTwo(acc, cur.amount), args[0].amount));
+      case 'gcd': {
+        if (args.length < 2 || args.some((arg) => !Number.isFinite(arg.amount))) return null;
+        let gcdVal = Math.abs(Math.trunc(args[0].amount));
+        for (let idx = 1; idx < args.length; idx++) {
+          gcdVal = gcdTwo(gcdVal, args[idx].amount);
+          if (!Number.isFinite(gcdVal)) return null;
+        }
+        return makeNumber(gcdVal);
+      }
       case 'lcm': {
-        if (args.length < 2) return null;
-        const lcmVal = args.reduce((acc, cur) => {
-          const g = gcdTwo(acc, cur.amount);
-          return g === 0 ? 0 : Math.abs((acc * cur.amount) / g);
-        }, args[0].amount);
+        if (args.length < 2 || args.some((arg) => !Number.isFinite(arg.amount))) return null;
+        let lcmVal = Math.abs(Math.trunc(args[0].amount));
+        for (let idx = 1; idx < args.length; idx++) {
+          const cur = Math.abs(Math.trunc(args[idx].amount));
+          if (lcmVal === 0 || cur === 0) {
+            lcmVal = 0;
+            continue;
+          }
+          const g = gcdTwo(lcmVal, cur);
+          if (!Number.isFinite(g) || g === 0) return null;
+          lcmVal = (lcmVal / g) * cur;
+          if (!Number.isFinite(lcmVal)) return null;
+        }
         return makeNumber(lcmVal);
       }
       case 'ncr':
