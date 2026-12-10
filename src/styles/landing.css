@@ -226,6 +226,32 @@
   }
 }
 
+.app-minimize-tooltip {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(100% + 7px);
+  z-index: 45;
+  padding: 3.5px 8px;
+  border-radius: 6px;
+  background: var(--site-cta-bg);
+  color: var(--site-cta-fg);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+  opacity: 0;
+  transform: translateY(-50%) translateX(-2px);
+  pointer-events: none;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.app-minimize-btn:is(:hover, :focus-visible) .app-minimize-tooltip {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
 @media (pointer: coarse) {
   .app-minimize-btn,
   .calc-under-icon-btn,

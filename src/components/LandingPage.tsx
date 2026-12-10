@@ -450,24 +450,26 @@ export const LandingPage: React.FC = () => {
       className={`landing-page ${isAppMode ? 'is-app-mode' : ''}`}
       data-page-theme={pageTheme}
     >
-      {/* Top-Left Minimize Icon in Expanded (`/app`) Mode */}
+      {/* Top-Left Exit App Mode Icon in Expanded (`/app`) Mode */}
       {isAppMode && (
         <a
           href={homeRouteHref}
           className="app-minimize-btn"
           onClick={handleExitAppMode}
-          aria-label="Minimize app mode"
-          title="Minimize to landing page"
+          aria-label="Exit app mode"
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path
-              d="M6.4 2.6v3.8H2.6M9.6 13.4V9.6h3.8M2.2 2.2l4.2 4.2M13.8 13.8 9.6 9.6"
+              d="M13.5 9.5v2.2a1.8 1.8 0 0 1-1.8 1.8H4.3a1.8 1.8 0 0 1-1.8-1.8V4.3a1.8 1.8 0 0 1 1.8-1.8h2.2M13.3 2.7 7.6 8.4M11.6 8.4h-4v-4"
               stroke="currentColor"
-              strokeWidth="1.5"
+              strokeWidth="1.45"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
           </svg>
+          <span className="app-minimize-tooltip" aria-hidden="true">
+            Exit app mode
+          </span>
         </a>
       )}
 
@@ -635,11 +637,11 @@ export const LandingPage: React.FC = () => {
               onClick={handleEnterAppMode}
             >
               <span className="calc-under-label">Use in app mode</span>
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path
-                  d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5 9.3 6.7M2.5 13.5l4.2-4.2"
+                  d="M13.5 9.2v2.5a1.8 1.8 0 0 1-1.8 1.8H4.3a1.8 1.8 0 0 1-1.8-1.8V4.3a1.8 1.8 0 0 1 1.8-1.8h2.5M9.5 2.5h4v4M13.3 2.7 7.8 8.2"
                   stroke="currentColor"
-                  strokeWidth="1.5"
+                  strokeWidth="1.45"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
