@@ -3,10 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent,
-    Size, State, WebviewWindow, WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent};
+#[cfg(not(target_os = "macos"))]
+use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, Position, Size};
 
 fn sanitize_export_parts(filename: &str) -> (String, &'static str) {
     let base_name = Path::new(filename)
@@ -127,6 +126,10 @@ struct MenuBarState(AtomicBool);
 const MIN_SHEET_WIDTH_LOGICAL: f64 = 380.0;
 const MIN_SHEET_HEIGHT_LOGICAL: f64 = 420.0;
 const MAX_WING_WIDTH_LOGICAL: f64 = 600.0;
+#[cfg(target_os = "macos")]
+const FIXED_LEFT_WING_SLOT_LOGICAL: f64 = 250.0;
+#[cfg(target_os = "macos")]
+const FIXED_RIGHT_WING_SLOT_LOGICAL: f64 = 278.0;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 struct WingWindowTracker {
@@ -152,6 +155,7 @@ struct WingFramePlan {
     target_x: i32,
     target_width: u32,
     min_width_logical: f64,
+    sheet_width_logical: f64,
     next_tracker: WingWindowTracker,
 }
 
@@ -238,12 +242,181 @@ fn compute_wing_window_frame(
         target_x,
         target_width: target_width_i32.max(1) as u32,
         min_width_logical: MIN_SHEET_WIDTH_LOGICAL + new_left + new_right,
+        sheet_width_logical: (base_sheet_phys as f64 / safe_scale).round(),
         next_tracker: WingWindowTracker {
             applied_left: new_left,
             applied_right: new_right,
             nudge_x_phys: next_nudge,
         },
     }
+}
+
+#[cfg(target_os = "macos")]
+fn sync_macos_fixed_canvas_webview(
+    ns_window: &objc2_app_kit::NSWindow,
+    sheet_width_logical: f64,
+    window_height_logical: f64,
+    applied_left_logical: f64,
+) {
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let Some(content_view) = ns_window.contentView() else {
+        return;
+    };
+    content_view.setAutoresizesSubviews(false);
+    let has_clips: bool = unsafe {
+        objc2::msg_send![&*content_view, respondsToSelector: objc2::sel!(setClipsToBounds:)]
+    };
+    if has_clips {
+        content_view.setClipsToBounds(true);
+    }
+
+    let target_x = -FIXED_LEFT_WING_SLOT_LOGICAL + applied_left_logical;
+    let target_w =
+        sheet_width_logical + FIXED_LEFT_WING_SLOT_LOGICAL + FIXED_RIGHT_WING_SLOT_LOGICAL;
+    let target_h = window_height_logical;
+
+    let subviews = content_view.subviews();
+    for webview in subviews.iter() {
+        let cur = webview.frame();
+        if (cur.size.width - target_w).abs() < 0.5 && (cur.size.height - target_h).abs() < 0.5 {
+            if (cur.origin.x - target_x).abs() >= 0.5 || cur.origin.y.abs() >= 0.5 {
+                webview.setFrameOrigin(NSPoint::new(target_x, 0.0));
+            }
+        } else {
+            webview.setFrame(NSRect::new(
+                NSPoint::new(target_x, 0.0),
+                NSSize::new(target_w, target_h),
+            ));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn init_macos_fixed_canvas(window: &WebviewWindow) {
+    let apply = |win: &WebviewWindow| {
+        if let Ok(ns_window_ptr) = win.ns_window() {
+            if !ns_window_ptr.is_null() {
+                // SAFETY: Called on the macOS main thread while Tauri keeps NSWindow alive.
+                let ns_window: &objc2_app_kit::NSWindow =
+                    unsafe { &*(ns_window_ptr as *const objc2_app_kit::NSWindow) };
+                let frame = ns_window.frame();
+                sync_macos_fixed_canvas_webview(ns_window, frame.size.width, frame.size.height, 0.0);
+            }
+        }
+    };
+
+    if objc2::MainThreadMarker::new().is_some() {
+        apply(window);
+    } else {
+        let win_clone = window.clone();
+        let _ = window.run_on_main_thread(move || apply(&win_clone));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+struct MacWingFrameArgs {
+    pos_x: i32,
+    cur_width: u32,
+    safe_scale: f64,
+    target_x: i32,
+    target_width: u32,
+    min_width_logical: f64,
+    sheet_width_logical: f64,
+    applied_left_logical: f64,
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_wing_frame_on_main(
+    window: &WebviewWindow,
+    args: MacWingFrameArgs,
+) -> Result<(), String> {
+    use objc2_app_kit::NSWindow;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let ns_window_ptr = window
+        .ns_window()
+        .map_err(|e| format!("Failed to access NSWindow: {e}"))?;
+    if ns_window_ptr.is_null() {
+        return Err("NSWindow pointer was null".to_string());
+    }
+    // SAFETY: Caller ensures this runs on the macOS main thread and Tauri keeps the NSWindow alive.
+    let ns_window: &NSWindow = unsafe { &*(ns_window_ptr as *const NSWindow) };
+
+    let old_frame = ns_window.frame();
+    let dx_logical = (args.target_x - args.pos_x) as f64 / args.safe_scale;
+    let target_width_logical = args.target_width as f64 / args.safe_scale;
+    let new_frame = NSRect::new(
+        NSPoint::new(old_frame.origin.x + dx_logical, old_frame.origin.y),
+        NSSize::new(target_width_logical, old_frame.size.height),
+    );
+    let min_size = NSSize::new(args.min_width_logical, MIN_SHEET_HEIGHT_LOGICAL);
+
+    #[allow(deprecated)]
+    {
+        ns_window.disableFlushWindow();
+        if args.target_width <= args.cur_width {
+            ns_window.setContentMinSize(min_size);
+            ns_window.setFrame_display(new_frame, false);
+        } else {
+            ns_window.setFrame_display(new_frame, false);
+            ns_window.setContentMinSize(min_size);
+        }
+        sync_macos_fixed_canvas_webview(
+            ns_window,
+            args.sheet_width_logical,
+            old_frame.size.height,
+            args.applied_left_logical,
+        );
+        ns_window.enableFlushWindow();
+        ns_window.flushWindowIfNeeded();
+    }
+    ns_window.invalidateShadow();
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_wing_frame(
+    window: &WebviewWindow,
+    pos_x: i32,
+    cur_width: u32,
+    safe_scale: f64,
+    plan: &WingFramePlan,
+) -> Result<(), String> {
+    let args = MacWingFrameArgs {
+        pos_x,
+        cur_width,
+        safe_scale,
+        target_x: plan.target_x,
+        target_width: plan.target_width,
+        min_width_logical: plan.min_width_logical,
+        sheet_width_logical: plan.sheet_width_logical,
+        applied_left_logical: plan.next_tracker.applied_left,
+    };
+
+    if objc2::MainThreadMarker::new().is_some() {
+        return apply_macos_wing_frame_on_main(window, args);
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let win_clone = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(apply_macos_wing_frame_on_main(&win_clone, args));
+        })
+        .map_err(|e| format!("Failed to dispatch window frame update to main thread: {e}"))?;
+
+    rx.recv()
+        .map_err(|_| "Main thread dropped wing frame update result".to_string())?
+}
+
+fn read_sheet_window_size(window: &WebviewWindow) -> Result<tauri::PhysicalSize<u32>, String> {
+    #[cfg(target_os = "macos")]
+    let res = window.outer_size();
+    #[cfg(not(target_os = "macos"))]
+    let res = window.inner_size();
+    res.map_err(|e| format!("Failed to read window size: {e}"))
 }
 
 #[tauri::command]
@@ -253,17 +426,21 @@ fn set_side_wings_layout(
     left_width: f64,
     right_width: f64,
 ) -> Result<SideWingsLayoutResult, String> {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let safe_scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+
     if window.is_fullscreen().unwrap_or(false) && (left_width > 0.0 || right_width > 0.0) {
         return Ok(SideWingsLayoutResult { fits: false });
     }
 
-    let scale = window.scale_factor().unwrap_or(1.0);
     let pos = window
         .outer_position()
         .map_err(|e| format!("Failed to read window position: {e}"))?;
-    let size = window
-        .inner_size()
-        .map_err(|e| format!("Failed to read window size: {e}"))?;
+    let size = read_sheet_window_size(&window)?;
     let monitor_bounds = window
         .current_monitor()
         .ok()
@@ -282,7 +459,7 @@ fn set_side_wings_layout(
         WingWindowMetrics {
             current_x: pos.x,
             current_width: size.width,
-            scale,
+            scale: safe_scale,
             monitor_bounds,
         },
         current_tracker,
@@ -292,26 +469,34 @@ fn set_side_wings_layout(
 
     if plan.target_width != size.width || plan.target_x != pos.x {
         state.applying.store(true, Ordering::SeqCst);
-        let min_size = Some(Size::Logical(LogicalSize::new(
-            plan.min_width_logical,
-            MIN_SHEET_HEIGHT_LOGICAL,
-        )));
-        let target_size = Size::Physical(PhysicalSize::new(plan.target_width, size.height));
-        let target_pos = Position::Physical(PhysicalPosition::new(plan.target_x, pos.y));
+        #[cfg(target_os = "macos")]
+        let res = apply_macos_wing_frame(&window, pos.x, size.width, safe_scale, &plan);
 
-        let res = if plan.target_width <= size.width {
-            window
-                .set_min_size(min_size)
-                .and_then(|_| window.set_size(target_size))
-                .and_then(|_| window.set_position(target_pos))
-        } else {
-            window
-                .set_size(target_size)
-                .and_then(|_| window.set_position(target_pos))
-                .and_then(|_| window.set_min_size(min_size))
+        #[cfg(not(target_os = "macos"))]
+        let res = {
+            let min_size = Some(Size::Logical(LogicalSize::new(
+                plan.min_width_logical,
+                MIN_SHEET_HEIGHT_LOGICAL,
+            )));
+            let target_size = Size::Physical(PhysicalSize::new(plan.target_width, size.height));
+            let target_pos = Position::Physical(PhysicalPosition::new(plan.target_x, pos.y));
+
+            if plan.target_width <= size.width {
+                window
+                    .set_min_size(min_size)
+                    .and_then(|_| window.set_size(target_size))
+                    .and_then(|_| window.set_position(target_pos))
+            } else {
+                window
+                    .set_size(target_size)
+                    .and_then(|_| window.set_position(target_pos))
+                    .and_then(|_| window.set_min_size(min_size))
+            }
+            .map_err(|e| format!("Failed to update window frame: {e}"))
         };
+
         state.applying.store(false, Ordering::SeqCst);
-        res.map_err(|e| format!("Failed to update window frame: {e}"))?;
+        res?;
     }
 
     if let Ok(mut guard) = state.tracker.lock() {
@@ -436,15 +621,25 @@ fn open_release_page(version: Option<String>) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(target_os = "macos")]
+    let builder = builder.append_invoke_initialization_script(
+        "window.__ONC_MACOS_FIXED_CANVAS__ = true;",
+    );
+
+    let app = builder
         .setup(|app| {
             let initial_visible = read_menu_bar_pref(app.handle());
             app.manage(MenuBarState(AtomicBool::new(initial_visible)));
             app.manage(SideWingsState::default());
             if initial_visible {
                 ensure_tray_icon(app.handle())?;
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(main_win) = app.get_webview_window("main") {
+                init_macos_fixed_canvas(&main_win);
             }
             Ok(())
         })
@@ -467,6 +662,35 @@ pub fn run() {
                         if !wings.applying.load(Ordering::SeqCst) {
                             if let Ok(mut tracker) = wings.tracker.try_lock() {
                                 tracker.nudge_x_phys = 0;
+                            }
+                        }
+                    }
+                    #[cfg(target_os = "macos")]
+                    WindowEvent::Resized(_) => {
+                        let wings = window.app_handle().state::<SideWingsState>();
+                        if !wings.applying.load(Ordering::SeqCst)
+                            && objc2::MainThreadMarker::new().is_some()
+                        {
+                            if let Ok(tracker) = wings.tracker.try_lock() {
+                                if let Ok(ns_window_ptr) = window.ns_window() {
+                                    if !ns_window_ptr.is_null() {
+                                        // SAFETY: Verified on macOS main thread above.
+                                        let ns_window: &objc2_app_kit::NSWindow = unsafe {
+                                            &*(ns_window_ptr as *const objc2_app_kit::NSWindow)
+                                        };
+                                        let win_frame = ns_window.frame();
+                                        let sheet_w = (win_frame.size.width
+                                            - tracker.applied_left
+                                            - tracker.applied_right)
+                                            .max(MIN_SHEET_WIDTH_LOGICAL);
+                                        sync_macos_fixed_canvas_webview(
+                                            ns_window,
+                                            sheet_w,
+                                            win_frame.size.height,
+                                            tracker.applied_left,
+                                        );
+                                    }
+                                }
                             }
                         }
                     }

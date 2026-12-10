@@ -132,6 +132,7 @@ test('Tauri desktop runtime syncs side wing dimensions via set_side_wings_layout
       invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
         calls.push({ cmd, args });
         if (cmd === 'set_side_wings_layout') {
+          await new Promise((r) => setTimeout(r, 35));
           return { fits: true };
         }
         return null;
@@ -142,7 +143,16 @@ test('Tauri desktop runtime syncs side wing dimensions via set_side_wings_layout
   await tauriPage.goto('/app');
 
   await tauriPage.getByRole('button', { name: /^\/char/ }).click();
+  // Never flashes a bottom tray while set_side_wings_layout is in flight
+  await expect(tauriPage.locator('.calc-bottom-tray-host.is-open')).toHaveCount(0);
+  await expect(tauriPage.locator('.calc-wing-host-left.is-open')).toBeVisible();
+
   await tauriPage.getByRole('button', { name: /^\/units/ }).click();
+  // Opening /units keeps the already-open /char wing mounted without hiding it
+  await expect(tauriPage.locator('.calc-wing-host-left.is-open')).toBeVisible();
+  await expect(tauriPage.locator('.calc-bottom-tray-host.is-open')).toHaveCount(0);
+  await expect(tauriPage.locator('.calc-wing-host-right.is-open')).toBeVisible();
+
   // Flipping to Settings tucks wings back to 0/0
   await tauriPage.locator('[data-tour-target="settings-btn"]').click();
 
@@ -164,6 +174,48 @@ test('Tauri desktop runtime syncs side wing dimensions via set_side_wings_layout
     ]);
 
   await tauriPage.close();
+});
+
+test('macOS Tauri fixed-canvas keeps main sheet completely stationary across wing toggles', async ({
+  page,
+}) => {
+  const fixedPage = await page.context().newPage();
+  await fixedPage.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).__ONC_MACOS_FIXED_CANVAS__ = true;
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } },
+      invoke: async (cmd: string) => {
+        if (cmd === 'set_side_wings_layout') {
+          return { fits: true };
+        }
+        return null;
+      },
+    };
+  });
+  await fixedPage.setViewportSize({ width: 1018, height: 640 });
+  await fixedPage.goto('/app');
+
+  const measureMain = () =>
+    fixedPage.locator('.calc-perspective').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.x), width: Math.round(r.width) };
+    });
+
+  expect(await measureMain()).toEqual({ x: 250, width: 490 });
+
+  await fixedPage.getByRole('button', { name: /^\/char/ }).click();
+  await expect(fixedPage.locator('.char-panel')).toBeVisible();
+  expect(await measureMain()).toEqual({ x: 250, width: 490 });
+
+  await fixedPage.getByRole('button', { name: /^\/units/ }).click();
+  await expect(fixedPage.locator('.units-panel')).toBeVisible();
+  expect(await measureMain()).toEqual({ x: 250, width: 490 });
+
+  await fixedPage.getByRole('button', { name: /^\/char/ }).click();
+  await expect(fixedPage.locator('.char-panel')).toBeHidden();
+  expect(await measureMain()).toEqual({ x: 250, width: 490 });
+
+  await fixedPage.close();
 });
 
 test('tab close × is rendered inside the tab pill and closes the tab', async ({ page }) => {

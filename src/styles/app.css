@@ -434,11 +434,16 @@ html:has(.app-stage.is-tauri) #root {
 .app-stage.is-tauri {
   /* The window IS the card: no transparent margin, native macOS shadow (tauri.conf `shadow: true`). */
   padding: 0;
+  overflow: clip;
 }
 
 .app-stage.is-tauri .calc-face,
 .app-stage.is-tauri .calc-side-wing {
   box-shadow: none;
+}
+
+.app-stage.is-tauri .calc-side-wing {
+  animation: none;
 }
 
 .app-stage.is-embedded-site {
@@ -472,6 +477,7 @@ html:has(.app-stage.is-tauri) #root {
   align-items: stretch;
   justify-content: center;
   gap: 10px;
+  overflow: clip;
   transform: none;
   transition: none;
 }
@@ -524,6 +530,30 @@ html:has(.app-stage.is-tauri) #root {
   flex: 0 0 268px;
   width: 268px;
   height: 100%;
+}
+
+.app-stage.is-tauri-fixed-canvas .calc-stage-cluster {
+  justify-content: flex-start;
+}
+
+.app-stage.is-tauri-fixed-canvas .calc-wing-host-left {
+  display: flex;
+  flex: 0 0 240px;
+  width: 240px;
+  height: 100%;
+}
+
+.app-stage.is-tauri-fixed-canvas .calc-wing-host-right {
+  display: flex;
+  flex: 0 0 268px;
+  width: 268px;
+  height: 100%;
+}
+
+.app-stage.is-tauri-fixed-canvas .help-dialog:not(.is-inline-demo) {
+  inset-inline: 250px 278px;
+  width: min(calc(100% - 528px - 24px), 460px);
+  margin-inline: auto;
 }
 
 @keyframes wing-fade-in {

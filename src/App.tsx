@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -98,7 +99,6 @@ const UNITS_WING_WIDTH = 268;
 const WING_GAP = 10;
 const LEFT_WING_SPAN = CHAR_WING_WIDTH + WING_GAP;
 const RIGHT_WING_SPAN = UNITS_WING_WIDTH + WING_GAP;
-const MIN_SHEET_WIDTH = 380;
 const VIEWPORT_EDGE_MARGIN = 12;
 
 export const App = forwardRef<AppHandle, AppProps>(
@@ -130,9 +130,14 @@ export const App = forwardRef<AppHandle, AppProps>(
       typeof window !== 'undefined' ? window.innerWidth : 1200
     );
     const [cardWidth, setCardWidth] = useState<number>(490);
-    const [tauriLayoutState, setTauriLayoutState] = useState<{ syncing: boolean; fits: boolean }>({
-      syncing: false,
-      fits: false,
+    const [tauriWingState, setTauriWingState] = useState<{
+      appliedLeft: number;
+      appliedRight: number;
+      fits: boolean;
+    }>({
+      appliedLeft: 0,
+      appliedRight: 0,
+      fits: true,
     });
     const [leftWingSlot, setLeftWingSlot] = useState<HTMLDivElement | null>(null);
     const [rightWingSlot, setRightWingSlot] = useState<HTMLDivElement | null>(null);
@@ -147,6 +152,15 @@ export const App = forwardRef<AppHandle, AppProps>(
 
     const isTauri = useMemo(
       () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window,
+      []
+    );
+    const isMacFixedCanvas = useMemo(
+      () =>
+        typeof window !== 'undefined' &&
+        Boolean(
+          (window as unknown as { __ONC_MACOS_FIXED_CANVAS__?: boolean })
+            .__ONC_MACOS_FIXED_CANVAS__
+        ),
       []
     );
 
@@ -245,6 +259,23 @@ export const App = forwardRef<AppHandle, AppProps>(
       })();
     }, [isTauri, settings.showMenuBarIcon]);
 
+    const tauriInvokePromiseRef = useRef<
+      Promise<typeof import('@tauri-apps/api/core').invoke> | null
+    >(null);
+
+    const getTauriInvoke = useCallback(() => {
+      if (!tauriInvokePromiseRef.current) {
+        tauriInvokePromiseRef.current = import('@tauri-apps/api/core').then((m) => m.invoke);
+      }
+      return tauriInvokePromiseRef.current;
+    }, []);
+
+    useEffect(() => {
+      if (isTauri) {
+        void getTauriInvoke();
+      }
+    }, [isTauri, getTauriInvoke]);
+
     useEffect(() => {
       if (typeof window === 'undefined') return;
       const onResize = () => setViewportWidth(window.innerWidth);
@@ -266,118 +297,147 @@ export const App = forwardRef<AppHandle, AppProps>(
 
     const wantChar = isCharOpen && !isFlipped;
     const wantUnits = isUnitsOpen && !isFlipped;
+    const reqTauriLeft = wantChar ? LEFT_WING_SPAN : 0;
+    const reqTauriRight = wantUnits ? RIGHT_WING_SPAN : 0;
 
     const prevTauriWingsRef = useRef<{ left: number; right: number }>({ left: 0, right: 0 });
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!isTauri) return;
-      const leftWidth = wantChar ? LEFT_WING_SPAN : 0;
-      const rightWidth = wantUnits ? RIGHT_WING_SPAN : 0;
-      if (
-        prevTauriWingsRef.current.left === leftWidth &&
-        prevTauriWingsRef.current.right === rightWidth
-      ) {
+      const leftWidth = reqTauriLeft;
+      const rightWidth = reqTauriRight;
+      const prevLeft = prevTauriWingsRef.current.left;
+      const prevRight = prevTauriWingsRef.current.right;
+      if (prevLeft === leftWidth && prevRight === rightWidth) {
         return;
       }
       prevTauriWingsRef.current = { left: leftWidth, right: rightWidth };
 
       let cancelled = false;
-      if (leftWidth > 0 || rightWidth > 0) {
-        setTauriLayoutState((prev) => ({ ...prev, syncing: true }));
-      }
+      let raf1: number | null = null;
+      let raf2: number | null = null;
 
-      void (async () => {
-        try {
-          const { invoke } = await import('@tauri-apps/api/core');
-          const res = await invoke<{ fits?: boolean } | null>('set_side_wings_layout', {
-            leftWidth,
-            rightWidth,
-          });
-          if (cancelled) return;
-          if (typeof window !== 'undefined') {
-            setViewportWidth(window.innerWidth);
+      const dispatchSync = () => {
+        void (async () => {
+          try {
+            const invoke = await getTauriInvoke();
+            if (cancelled) return;
+            const res = await invoke<{ fits?: boolean } | null>('set_side_wings_layout', {
+              leftWidth,
+              rightWidth,
+            });
+            if (cancelled) return;
+            const fits = Boolean(res?.fits);
+            if (typeof window !== 'undefined') {
+              setViewportWidth(window.innerWidth);
+            }
+            setTauriWingState({
+              appliedLeft: fits ? leftWidth : 0,
+              appliedRight: fits ? rightWidth : 0,
+              fits,
+            });
+          } catch {
+            if (cancelled) return;
+            setTauriWingState({ appliedLeft: 0, appliedRight: 0, fits: false });
           }
-          setTauriLayoutState({ syncing: false, fits: Boolean(res?.fits) });
-        } catch {
-          if (cancelled) return;
-          setTauriLayoutState({ syncing: false, fits: false });
-        }
-      })();
+        })();
+      };
+
+      const isOpeningWing = leftWidth > prevLeft || rightWidth > prevRight;
+      if (isMacFixedCanvas && isOpeningWing) {
+        raf1 = window.requestAnimationFrame(() => {
+          raf2 = window.requestAnimationFrame(() => {
+            if (!cancelled) dispatchSync();
+          });
+        });
+      } else {
+        dispatchSync();
+      }
 
       return () => {
         cancelled = true;
+        if (raf1 !== null) window.cancelAnimationFrame(raf1);
+        if (raf2 !== null) window.cancelAnimationFrame(raf2);
       };
-    }, [isTauri, wantChar, wantUnits]);
+    }, [isTauri, isMacFixedCanvas, reqTauriLeft, reqTauriRight, getTauriInvoke]);
 
-    const { charPlacement, unitsPlacement, wingShiftX, holdTauriMount } = useMemo(() => {
-      if (isTauri) {
-        const needed = (wantChar ? LEFT_WING_SPAN : 0) + (wantUnits ? RIGHT_WING_SPAN : 0);
-        const widthReady = viewportWidth >= MIN_SHEET_WIDTH + needed - 4;
-        if (tauriLayoutState.fits && widthReady) {
+    const { charPlacement, unitsPlacement, wingShiftX, mountCharWing, mountUnitsWing } =
+      useMemo(() => {
+        if (isTauri) {
+          const isSyncingTauri =
+            reqTauriLeft !== tauriWingState.appliedLeft ||
+            reqTauriRight !== tauriWingState.appliedRight;
+          if (tauriWingState.fits || isSyncingTauri) {
+            return {
+              charPlacement: 'wing' as const,
+              unitsPlacement: 'wing' as const,
+              wingShiftX: 0,
+              mountCharWing: wantChar,
+              mountUnitsWing: wantUnits,
+            };
+          }
           return {
-            charPlacement: 'wing' as const,
-            unitsPlacement: 'wing' as const,
+            charPlacement: 'tray' as const,
+            unitsPlacement: 'tray' as const,
             wingShiftX: 0,
-            holdTauriMount: false,
+            mountCharWing: false,
+            mountUnitsWing: false,
           };
         }
-        if (tauriLayoutState.syncing && needed > 0) {
-          return {
-            charPlacement: 'wing' as const,
-            unitsPlacement: 'wing' as const,
-            wingShiftX: 0,
-            holdTauriMount: true,
-          };
+
+        const needL = wantChar ? LEFT_WING_SPAN : 0;
+        const needR = wantUnits ? RIGHT_WING_SPAN : 0;
+        let cPlace: 'wing' | 'tray' = 'tray';
+        let uPlace: 'wing' | 'tray' = 'tray';
+
+        if (cardWidth + needL + needR + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth) {
+          cPlace = 'wing';
+          uPlace = 'wing';
+        } else if (wantChar && wantUnits) {
+          const charFitsAlone =
+            cardWidth + LEFT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
+          const unitsFitsAlone =
+            cardWidth + RIGHT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
+          if (activeTrayPanel === 'char' && charFitsAlone) {
+            cPlace = 'wing';
+            uPlace = 'tray';
+          } else if (activeTrayPanel === 'units' && unitsFitsAlone) {
+            cPlace = 'tray';
+            uPlace = 'wing';
+          } else if (charFitsAlone) {
+            cPlace = 'wing';
+            uPlace = 'tray';
+          } else if (unitsFitsAlone) {
+            cPlace = 'tray';
+            uPlace = 'wing';
+          }
         }
+
+        const effL = wantChar && cPlace === 'wing' ? LEFT_WING_SPAN : 0;
+        const effR = wantUnits && uPlace === 'wing' ? RIGHT_WING_SPAN : 0;
+        const unshiftedLeft = (viewportWidth - cardWidth) / 2;
+        const minShift = VIEWPORT_EDGE_MARGIN + effL - unshiftedLeft;
+        const maxShift = unshiftedLeft - VIEWPORT_EDGE_MARGIN - effR;
+        const shiftX =
+          minShift <= maxShift ? Math.round(Math.min(Math.max(0, minShift), maxShift)) : 0;
+
         return {
-          charPlacement: 'tray' as const,
-          unitsPlacement: 'tray' as const,
-          wingShiftX: 0,
-          holdTauriMount: false,
+          charPlacement: cPlace,
+          unitsPlacement: uPlace,
+          wingShiftX: shiftX,
+          mountCharWing: wantChar && cPlace === 'wing',
+          mountUnitsWing: wantUnits && uPlace === 'wing',
         };
-      }
-
-      const needL = wantChar ? LEFT_WING_SPAN : 0;
-      const needR = wantUnits ? RIGHT_WING_SPAN : 0;
-      let cPlace: 'wing' | 'tray' = 'tray';
-      let uPlace: 'wing' | 'tray' = 'tray';
-
-      if (cardWidth + needL + needR + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth) {
-        cPlace = 'wing';
-        uPlace = 'wing';
-      } else if (wantChar && wantUnits) {
-        const charFitsAlone = cardWidth + LEFT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
-        const unitsFitsAlone =
-          cardWidth + RIGHT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
-        if (activeTrayPanel === 'char' && charFitsAlone) {
-          cPlace = 'wing';
-          uPlace = 'tray';
-        } else if (activeTrayPanel === 'units' && unitsFitsAlone) {
-          cPlace = 'tray';
-          uPlace = 'wing';
-        } else if (charFitsAlone) {
-          cPlace = 'wing';
-          uPlace = 'tray';
-        } else if (unitsFitsAlone) {
-          cPlace = 'tray';
-          uPlace = 'wing';
-        }
-      }
-
-      const effL = wantChar && cPlace === 'wing' ? LEFT_WING_SPAN : 0;
-      const effR = wantUnits && uPlace === 'wing' ? RIGHT_WING_SPAN : 0;
-      const unshiftedLeft = (viewportWidth - cardWidth) / 2;
-      const minShift = VIEWPORT_EDGE_MARGIN + effL - unshiftedLeft;
-      const maxShift = unshiftedLeft - VIEWPORT_EDGE_MARGIN - effR;
-      const shiftX =
-        minShift <= maxShift ? Math.round(Math.min(Math.max(0, minShift), maxShift)) : 0;
-
-      return {
-        charPlacement: cPlace,
-        unitsPlacement: uPlace,
-        wingShiftX: shiftX,
-        holdTauriMount: false,
-      };
-    }, [isTauri, wantChar, wantUnits, viewportWidth, cardWidth, tauriLayoutState, activeTrayPanel]);
+      }, [
+        isTauri,
+        wantChar,
+        wantUnits,
+        reqTauriLeft,
+        reqTauriRight,
+        viewportWidth,
+        cardWidth,
+        tauriWingState,
+        activeTrayPanel,
+      ]);
 
     useEffect(() => {
       if (isTauri || !embeddedInSite) return;
@@ -395,9 +455,8 @@ export const App = forwardRef<AppHandle, AppProps>(
     const displayUnitsOpen = wantUnits && !(bothWantTray && activeTrayPanel === 'char');
 
     const hasActiveTray =
-      !holdTauriMount &&
-      ((displayCharOpen && charPlacement === 'tray') ||
-        (displayUnitsOpen && unitsPlacement === 'tray'));
+      (displayCharOpen && charPlacement === 'tray') ||
+      (displayUnitsOpen && unitsPlacement === 'tray');
 
     useEffect(() => {
       if (hasActiveTray) {
@@ -1062,6 +1121,7 @@ export const App = forwardRef<AppHandle, AppProps>(
           `font-weight-${settings.fontWeight === 'light' ? 'light' : 'thick'}`,
           `font-depth-${settings.fontDepth === false ? 'off' : 'on'}`,
           isTauri ? 'is-tauri' : '',
+          isMacFixedCanvas ? 'is-tauri-fixed-canvas' : '',
           embeddedInSite ? 'is-embedded-site' : '',
         ]
           .filter(Boolean)
@@ -1082,7 +1142,7 @@ export const App = forwardRef<AppHandle, AppProps>(
           <div
             ref={setLeftWingSlot}
             className={`calc-wing-host calc-wing-host-left${
-              !holdTauriMount && displayCharOpen && charPlacement === 'wing' ? ' is-open' : ''
+              displayCharOpen && mountCharWing ? ' is-open' : ''
             }`}
           />
 
@@ -1137,11 +1197,11 @@ export const App = forwardRef<AppHandle, AppProps>(
                     isOpen={displayCharOpen}
                     placement={charPlacement}
                     portalTarget={
-                      holdTauriMount
-                        ? null
-                        : charPlacement === 'wing'
+                      charPlacement === 'wing'
+                        ? mountCharWing
                           ? leftWingSlot
-                          : bottomTraySlot
+                          : null
+                        : bottomTraySlot
                     }
                     onOpenChange={handleCharOpenChange}
                     onInsertSymbol={(sym) => sheetRef.current?.insertAtCursor(sym)}
@@ -1153,11 +1213,11 @@ export const App = forwardRef<AppHandle, AppProps>(
                           isOpen={displayUnitsOpen}
                           placement={unitsPlacement}
                           portalTarget={
-                            holdTauriMount
-                              ? null
-                              : unitsPlacement === 'wing'
+                            unitsPlacement === 'wing'
+                              ? mountUnitsWing
                                 ? rightWingSlot
-                                : bottomTraySlot
+                                : null
+                              : bottomTraySlot
                           }
                           onOpenChange={handleUnitsOpenChange}
                           onInsertUnit={(unitSym) =>
@@ -1264,7 +1324,7 @@ export const App = forwardRef<AppHandle, AppProps>(
           <div
             ref={setRightWingSlot}
             className={`calc-wing-host calc-wing-host-right${
-              !holdTauriMount && displayUnitsOpen && unitsPlacement === 'wing' ? ' is-open' : ''
+              displayUnitsOpen && mountUnitsWing ? ' is-open' : ''
             }`}
           />
         </div>
