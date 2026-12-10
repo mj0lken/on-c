@@ -644,6 +644,10 @@ export const App = forwardRef<AppHandle, AppProps>(
         const mod = e.metaKey || e.ctrlKey;
 
         if (e.key === 'Escape' && isFlipped && !isHelpOpen) {
+          // Let an open popover (e.g. Currency picker) dismiss first before flipping out of Settings
+          if (document.querySelector('[popover]:popover-open, [popover].\\:popover-open')) {
+            return;
+          }
           e.preventDefault();
           setIsFlipped(false);
           return;

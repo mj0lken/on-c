@@ -398,3 +398,64 @@ test('menu bar icon toggle is desktop-only, defaults On, and syncs visibility to
 
   await tauriPage.close();
 });
+
+test('/help and /units category strips never fade prematurely on left and keep full unclipped pill height', async ({ page }) => {
+  // 1. /help topics bar
+  await page.getByRole('button', { name: /^\/help/ }).click();
+  const helpBar = page.locator('dialog.help-dialog[open] .help-topics-bar');
+  await expect(helpBar).toBeVisible();
+  await expect(helpBar).not.toHaveClass(/more-start/);
+  await expect(helpBar).toHaveClass(/more-end/);
+  expect(await helpBar.evaluate((el) => getComputedStyle(el).getPropertyValue('--fade-start').trim())).toBe('0px');
+
+  await helpBar.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  await expect(helpBar).toHaveClass(/more-start/);
+  await expect(helpBar).not.toHaveClass(/more-end/);
+  await page.keyboard.press('Escape');
+
+  // 2. /units topics bar (first "All" chip and last "Currencies" chip unclipped + directional fades)
+  await page.getByRole('button', { name: /^\/units/ }).click();
+  const unitsBar = page.locator('.units-menu-popover:popover-open .units-topics-bar');
+  await expect(unitsBar).toBeVisible();
+  await expect(unitsBar).not.toHaveClass(/more-start/);
+  await expect(unitsBar).toHaveClass(/more-end/);
+  expect(await unitsBar.evaluate((el) => getComputedStyle(el).getPropertyValue('--fade-start').trim())).toBe('0px');
+
+  const barBox = (await unitsBar.boundingBox())!;
+  const allChip = unitsBar.locator('.topic-chip', { hasText: 'All' });
+  const allBox = (await allChip.boundingBox())!;
+  expect(allBox.height).toBeGreaterThanOrEqual(24);
+  expect(barBox.height).toBeGreaterThanOrEqual(allBox.height + 10);
+  expect(allBox.y).toBeGreaterThanOrEqual(barBox.y + 4);
+  expect(allBox.y + allBox.height).toBeLessThanOrEqual(barBox.y + barBox.height - 4);
+
+  const currenciesChip = unitsBar.locator('.topic-chip', { hasText: 'Currencies' });
+  await currenciesChip.click();
+  await unitsBar.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  await expect(unitsBar).toHaveClass(/more-start/);
+  await expect(unitsBar).not.toHaveClass(/more-end/);
+
+  const currBox = (await currenciesChip.boundingBox())!;
+  expect(currBox.height).toBeGreaterThanOrEqual(24);
+  expect(currBox.y).toBeGreaterThanOrEqual(barBox.y + 4);
+  expect(currBox.y + currBox.height).toBeLessThanOrEqual(barBox.y + barBox.height - 4);
+  await page.getByRole('button', { name: 'Close units' }).click();
+});
+
+test('Escape closes Settings currency picker popover without flipping out of Settings', async ({ page }) => {
+  await page.locator('[data-tour-target="settings-btn"]').click();
+  await page.locator('#currency-browser').click();
+  const pop = page.locator('.currency-browser-popover:popover-open');
+  await expect(pop).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden();
+  // Settings back face remains open until Escape is pressed a second time
+  await expect(page.locator('.calc-flipper.is-flipped')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.calc-flipper.is-flipped')).toHaveCount(0);
+});

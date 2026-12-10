@@ -871,31 +871,39 @@ progress.loading-spinner:indeterminate {
   scroll-snap-type: inline proximity;
   scroll-padding-inline: var(--fade-size);
   interpolate-size: allow-keywords;
-  --fade-size: 1.5rem;
-  --fade-dir: right;
-  mask:
-    linear-gradient(black, black) no-clip subtract,
-    linear-gradient(to var(--fade-dir), black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
-    linear-gradient(to var(--fade-dir), transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
-  animation: reveal-fade-start linear both, hide-fade-end linear both;
-  animation-timeline: scroll(self inline);
-  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  --fade-size: 1.25rem;
+  --fade-start: 0px;
+  --fade-end: 0px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: --fade-start 0.16s ease, --fade-end 0.16s ease;
+  }
+
+  &.more-start {
+    --fade-start: var(--fade-size);
+  }
+
+  &.more-end {
+    --fade-end: var(--fade-size);
+  }
 }
 
 .tablist-scroller::-webkit-scrollbar {
   display: none;
-}
-
-@keyframes reveal-fade-start {
-  to {
-    --fade-start: var(--fade-size);
-  }
-}
-
-@keyframes hide-fade-end {
-  from {
-    --fade-end: var(--fade-size);
-  }
 }
 
 /* Style selected tab from [aria-selected="true"] in high-contrast pill, with close button inside the pill */
@@ -1743,8 +1751,9 @@ progress.loading-spinner:indeterminate {
 
 .sym-more-btn[aria-expanded='true'],
 .export-trigger-btn[aria-expanded='true'] {
-  background: var(--tab-active-bg);
-  color: var(--tab-active-fg);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border-color: var(--border-color);
 }
 
 .export-trigger-btn {
@@ -1806,6 +1815,7 @@ progress.loading-spinner:indeterminate {
   gap: 7px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--separator-rule);
+  flex-shrink: 0;
 }
 
 .symbol-search-bar {
@@ -2657,30 +2667,34 @@ dialog::backdrop {
 .help-topics-bar {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 3px;
-  padding: 5px 10px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--separator-rule);
   overflow-x: auto;
   scrollbar-width: none;
   scroll-snap-type: inline proximity;
-  scroll-padding-inline: var(--fade-size);
-  --fade-size: 1.5rem;
-  --fade-dir: right;
-  --fade-start-pos: 0;
-  --fade-end-pos: 100%;
-  mask:
-    linear-gradient(black, black) no-clip subtract,
-    linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 / var(--fade-start) 100% no-repeat no-clip,
-    linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--fade-end) 100% no-repeat no-clip;
-  animation: reveal-fade-start linear both, hide-fade-end linear both;
-  animation-timeline: scroll(self inline);
-  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
-  transition: --fade-start 0.2s, --fade-end 0.2s;
+  scroll-padding-inline: 10px;
+  --fade-size: 1.25rem;
+  --fade-start: 0px;
+  --fade-end: 0px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
 
-  &:dir(rtl) {
-    --fade-dir: left;
-    --fade-start-pos: 100%;
-    --fade-end-pos: 0;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: --fade-start 0.16s ease, --fade-end 0.16s ease;
   }
 
   &.more-start {
@@ -3025,6 +3039,10 @@ dialog::backdrop {
   list-style: none;
 }
 
+.currency-browser-popover .symbol-item-glyph {
+  min-inline-size: 38px;
+}
+
 .currency-browser-popover .symbol-list:focus-visible {
   outline: none;
 }
@@ -3065,6 +3083,7 @@ dialog::backdrop {
 }
 
 .units-hint {
+  flex-shrink: 0;
   padding: 5px 12px;
   font-size: 11px;
   color: var(--text-muted);
@@ -3091,6 +3110,7 @@ dialog::backdrop {
 }
 
 .units-glyph {
+  min-inline-size: 52px;
   color: var(--unit-hue);
   background: color-mix(in srgb, var(--unit-hue) 14%, transparent);
 }

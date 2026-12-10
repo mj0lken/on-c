@@ -2,6 +2,7 @@ import React, { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useR
 import { UNIT_CATEGORIES, UNIT_LIST_PUBLIC, unitDisplayName } from '../engine/units';
 import { CURRENCIES } from '../engine/currencies';
 import { useToolbarFocusFallback } from '../hooks/useToolbarFocusFallback';
+import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade';
 
 type CategoryId = (typeof UNIT_CATEGORIES)[number]['id'] | 'bases' | 'currency';
 
@@ -74,6 +75,7 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
     const [openCount, setOpenCount] = useState(0);
 
     useToolbarFocusFallback(chipsRef, 'button.topic-chip');
+    useHorizontalScrollFade(chipsRef, isOpen, openCount);
 
     useImperativeHandle(ref, () => ({
       open: () => {
@@ -239,7 +241,15 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
           aria-label="Unit categories"
           {...({ focusgroup: 'toolbar wrap' } as React.HTMLAttributes<HTMLDivElement>)}
         >
-          <button type="button" className="topic-chip" aria-pressed={active === null} onClick={() => setActive(null)}>
+          <button
+            type="button"
+            className="topic-chip"
+            aria-pressed={active === null}
+            onClick={(e) => {
+              setActive(null);
+              e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }}
+          >
             All
           </button>
           {CATEGORIES.map((c) => (
@@ -249,7 +259,10 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
               className={`topic-chip units-chip tok-unit-${c.id}`}
               aria-pressed={active === c.id}
               title={`e.g. ${c.example}`}
-              onClick={() => setActive(active === c.id ? null : c.id)}
+              onClick={(e) => {
+                setActive(active === c.id ? null : c.id);
+                e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              }}
             >
               {c.label}
             </button>

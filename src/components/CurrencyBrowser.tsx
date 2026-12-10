@@ -92,8 +92,24 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onC
       }
       requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
     };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        ev.preventDefault();
+        try {
+          pop.hidePopover();
+        } catch {
+          // Ignore if already hidden
+        }
+        btn.focus({ preventScroll: true });
+      }
+    };
     pop.addEventListener('toggle', handleToggle);
-    return () => pop.removeEventListener('toggle', handleToggle);
+    pop.addEventListener('keydown', handleKeyDown);
+    return () => {
+      pop.removeEventListener('toggle', handleToggle);
+      pop.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   return (

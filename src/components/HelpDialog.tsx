@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { HELP_CATEGORIES, HELP_ITEMS } from '../data/helpCatalog';
 import { useToolbarFocusFallback } from '../hooks/useToolbarFocusFallback';
+import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade';
 import { HelpCategoryId, HelpItem } from '../types';
 
 export interface HelpDialogHandle {
@@ -121,33 +122,7 @@ export const HelpDialog = forwardRef<HelpDialogHandle, HelpDialogProps>(
     }, [isOpen]);
 
     useToolbarFocusFallback(topicsBarRef, 'button.topic-chip');
-
-    // IntersectionObserver fallback when CSS scroll-driven animations are unsupported
-    useEffect(() => {
-      const scroller = topicsBarRef.current;
-      if (!scroller || !isOpen) return;
-      if (typeof CSS !== 'undefined' && CSS.supports('animation-timeline', 'scroll()')) return;
-
-      const first = scroller.firstElementChild;
-      const last = scroller.lastElementChild;
-      if (!first || !last) return;
-
-      const observer = new IntersectionObserver(
-        (entries) => {
-          for (const { target, intersectionRatio } of entries) {
-            scroller.classList.toggle(
-              target === first ? 'more-start' : 'more-end',
-              intersectionRatio < 1
-            );
-          }
-        },
-        { root: scroller, threshold: 1, rootMargin: '1px' }
-      );
-
-      observer.observe(first);
-      observer.observe(last);
-      return () => observer.disconnect();
-    }, [isOpen]);
+    useHorizontalScrollFade(topicsBarRef, isOpen);
 
     const toggleCategory = (catId: HelpCategoryId, btn: HTMLButtonElement) => {
       setSelectedCategories((prev) => {

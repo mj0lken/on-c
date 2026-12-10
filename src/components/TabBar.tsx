@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { CalculatorTab } from '../types';
+import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade';
 
 interface TabBarProps {
   tabs: CalculatorTab[];
@@ -35,8 +36,12 @@ export const TabBar: React.FC<TabBarProps> = ({
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const tablistRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const updateTipId = `update-tip-${useId().replace(/:/g, '')}`;
+
+  const tabsLayoutKey = `${activeTabId}:${tabs.map((t) => `${t.id}:${t.title}`).join('|')}`;
+  useHorizontalScrollFade(tablistRef, true, tabsLayoutKey);
 
   useEffect(() => {
     if (updateAvailableVersion && !isInstallingUpdate && typeof window !== 'undefined') {
@@ -264,6 +269,7 @@ export const TabBar: React.FC<TabBarProps> = ({
       {/* Row 2: Borderless minimal tabs strip */}
       <div className="tabs-strip">
         <div
+          ref={tablistRef}
           className="tablist-scroller"
           role="tablist"
           aria-label="Calculator sheets"
