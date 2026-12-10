@@ -34,7 +34,7 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-darwin
-          components: clippy
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -43,14 +43,25 @@ jobs:
       - name: Install web dependencies
         run: npm ci
 
-      - name: Typecheck & unit tests
+      - name: Typecheck, lint, format & unit tests
         run: |
           npm run typecheck
+          npm run lint
+          npm run format:check
           npm test
+
+      - name: Cache Playwright WebKit browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
 
       - name: WebKit UI smoke tests (same engine as the desktop app)
         run: |
-          npx playwright install webkit
+          if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
+            npx playwright install webkit
+          fi
           npm run test:e2e
 
       - name: Verify static Pages build & /app SPA routes
@@ -62,19 +73,21 @@ jobs:
           test -f dist/app/index.html
           test -f dist/404.html
 
-      - name: Run Rust unit tests & Clippy lints
+      - name: Run Rust fmt, unit tests & Clippy lints
         env:
           CARGO_TARGET_DIR: /tmp/onc-tauri-target
         run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
           cargo test --manifest-path src-tauri/Cargo.toml
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
-      - name: Audit Rust dependencies (cargo audit)
+      - name: Audit npm & Rust dependencies
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_ENV_HINTS: 1
         run: |
+          npm run audit:npm
           command -v cargo-audit >/dev/null || brew install cargo-audit
           cargo audit --file src-tauri/Cargo.lock
 

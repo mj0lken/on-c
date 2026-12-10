@@ -1,5 +1,4 @@
 import React, {
-  forwardRef,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -7,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { CalculatorSettings, EvaluatedRow, FontSizeOption, SheetRow } from '../types';
+import type { CalculatorSettings, EvaluatedRow, FontSizeOption, SheetRow } from '../types';
 import { formatCompactCalcValue } from '../engine/evaluator';
 import { DEFAULT_ANSWER_COL_RATIO } from '../engine/storage';
 import { isBareHeadingPrompt } from '../engine/tabNaming';
@@ -46,6 +45,7 @@ function pickSuggestionForTab(tabId: string): string {
 }
 
 interface CalculatorSheetProps {
+  ref?: React.Ref<CalculatorSheetHandle>;
   tabId: string;
   rows: SheetRow[];
   evaluatedRows: EvaluatedRow[];
@@ -75,6 +75,24 @@ interface ResultDisplayLayout {
   displayValue: string;
   isOverflowing: boolean;
   showExactTip: boolean;
+}
+
+function formatResultChipTitle(
+  formatted: string,
+  showExactTip: boolean,
+  canReference: boolean,
+  refLabel: string
+): string {
+  if (showExactTip) {
+    return `${formatted} · ${
+      canReference
+        ? `Click to reference ${refLabel} · ⌥Click to copy exact`
+        : '⌥Click to copy exact'
+    }`;
+  }
+  return canReference
+    ? `Click to reference ${refLabel} at cursor · ⌥Click to copy`
+    : 'Move cursor to a row below to reference · ⌥Click to copy';
 }
 
 function computeResultDisplay(
@@ -159,26 +177,29 @@ function resolveClickedAutoVar(
   };
 }
 
-export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheetProps>(
-  (
-    {
-      tabId,
-      rows,
-      evaluatedRows,
-      nextAutoVarIndex,
-      settings,
-      tourTypingRowId = null,
-      onUpdateRows,
-      onChangeAnswerColRatio,
-      onOpenHelp,
-      onOpenCharPicker,
-      onOpenUnits,
-      onNotify,
-    },
-    ref
-  ) => {
+export function CalculatorSheet({
+  ref,
+  tabId,
+  rows,
+  evaluatedRows,
+  nextAutoVarIndex,
+  settings,
+  tourTypingRowId = null,
+  onUpdateRows,
+  onChangeAnswerColRatio,
+  onOpenHelp,
+  onOpenCharPicker,
+  onOpenUnits,
+  onNotify,
+}: CalculatorSheetProps) {
   const defaultCurrency = settings.defaultCurrency;
   const [focusedRowIndex, setFocusedRowIndex] = useState<number>(Math.max(0, rows.length - 1));
+  const focusedRowIndexRef = useRef<number>(focusedRowIndex);
+  focusedRowIndexRef.current = focusedRowIndex;
+  const getCanReference = useCallback(
+    (rowIndex: number) => focusedRowIndexRef.current > rowIndex,
+    []
+  );
   const [rejectedRowId, setRejectedRowId] = useState<string | null>(null);
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const [sheetWidth, setSheetWidth] = useState<number>(490);
@@ -269,9 +290,6 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
 
       for (const [rowId, ta] of inputRefs.current.entries()) {
         if (!forceAll && measured.get(rowId) === ta.value) continue;
-        if (ta.scrollTop !== 0) {
-          ta.scrollTop = 0;
-        }
         const cell = ta.parentElement;
         const hl = cell?.querySelector<HTMLElement>('.expr-highlight-layer');
         if (!cell || !hl) continue;
@@ -456,7 +474,8 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
           const trail = afterChar && /[0-9A-Za-z\u00B0]/.test(afterChar) ? ' ' : '';
           inserted = lead + snippet + trail;
         }
-        const nextText = targetRow.text.slice(0, safeStart) + inserted + targetRow.text.slice(safeEnd);
+        const nextText =
+          targetRow.text.slice(0, safeStart) + inserted + targetRow.text.slice(safeEnd);
         const nextPos = safeStart + inserted.length;
         const nextRows = rows.map((r, i) => (i === safeRowIdx ? { ...r, text: nextText } : r));
         pendingFocusRef.current = { rowId: targetRow.id, start: nextPos, end: nextPos };
@@ -519,7 +538,11 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     };
   };
 
-  const handleTextChange = (rowIndex: number, rawNewValue: string, inputEl: HTMLTextAreaElement) => {
+  const handleTextChange = (
+    rowIndex: number,
+    rawNewValue: string,
+    inputEl: HTMLTextAreaElement
+  ) => {
     const newValue = rawNewValue.replace(/\r?\n/g, '');
     // Immediate `/help` command trigger!
     if (isHelpCommand(newValue)) {
@@ -566,7 +589,11 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     const updated = rows.map((r, i) => (i === rowIndex ? { ...r, text: finalText } : r));
     if (spaced.changed) {
       cursorRef.current = { rowIndex, start: spaced.caret, end: spaced.caret };
-      pendingFocusRef.current = { rowId: rows[rowIndex].id, start: spaced.caret, end: spaced.caret };
+      pendingFocusRef.current = {
+        rowId: rows[rowIndex].id,
+        start: spaced.caret,
+        end: spaced.caret,
+      };
     } else {
       syncCursorFromInput(rowIndex, inputEl);
     }
@@ -604,11 +631,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
       return { id: makeRowId(), text: formatted };
     });
 
-    const nextRows = [
-      ...rows.slice(0, rowIndex),
-      ...newSegment,
-      ...rows.slice(rowIndex + 1),
-    ];
+    const nextRows = [...rows.slice(0, rowIndex), ...newSegment, ...rows.slice(rowIndex + 1)];
     const lastInserted = newSegment[newSegment.length - 1];
     const caretPos = lastInserted.text.length - after.length;
     pendingFocusRef.current = { rowId: lastInserted.id, start: caretPos, end: caretPos };
@@ -711,17 +734,18 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
           ? (prevRow.autoVar ?? currentRow.autoVar)
           : (currentRow.autoVar ?? prevRow.autoVar),
       };
-      const nextRows = [
-        ...rows.slice(0, rowIndex - 1),
-        mergedPrev,
-        ...rows.slice(rowIndex + 1),
-      ];
+      const nextRows = [...rows.slice(0, rowIndex - 1), mergedPrev, ...rows.slice(rowIndex + 1)];
       pendingFocusRef.current = { rowId: mergedPrev.id, start: joinOffset, end: joinOffset };
       onUpdateRows(nextRows, undefined, true);
       return;
     }
 
-    if (e.key === 'Delete' && start === currentRow.text.length && end === currentRow.text.length && rowIndex < rows.length - 1) {
+    if (
+      e.key === 'Delete' &&
+      start === currentRow.text.length &&
+      end === currentRow.text.length &&
+      rowIndex < rows.length - 1
+    ) {
       e.preventDefault();
       const nextRow = rows[rowIndex + 1];
       const merged: SheetRow = {
@@ -731,11 +755,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
           ? (currentRow.autoVar ?? nextRow.autoVar)
           : (nextRow.autoVar ?? currentRow.autoVar),
       };
-      const nextRows = [
-        ...rows.slice(0, rowIndex),
-        merged,
-        ...rows.slice(rowIndex + 2),
-      ];
+      const nextRows = [...rows.slice(0, rowIndex), merged, ...rows.slice(rowIndex + 2)];
       pendingFocusRef.current = { rowId: merged.id, start, end: start };
       onUpdateRows(nextRows, undefined, true);
       return;
@@ -1119,7 +1139,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
               tabId={tabId}
               ev={evaluatedRows[idx]}
               isFocused={focusedRowIndex === idx}
-              canReference={focusedRowIndex > idx}
+              getCanReference={getCanReference}
               isStarterPlaceholder={idx === 0 && rows.length === 1 && row.text.length === 0}
               isRejected={rejectedRowId === row.id}
               isCopied={copiedRowId === row.id}
@@ -1143,9 +1163,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
       </div>
     </div>
   );
-  }
-);
-CalculatorSheet.displayName = 'CalculatorSheet';
+}
 
 interface SheetRowItemProps {
   rowId: string;
@@ -1154,7 +1172,7 @@ interface SheetRowItemProps {
   tabId: string;
   ev: EvaluatedRow | undefined;
   isFocused: boolean;
-  canReference: boolean;
+  getCanReference: (rowIndex: number) => boolean;
   isStarterPlaceholder: boolean;
   isRejected: boolean;
   isCopied: boolean;
@@ -1222,7 +1240,7 @@ function areSheetRowPropsEqual(prev: SheetRowItemProps, next: SheetRowItemProps)
     prev.text === next.text &&
     prev.tabId === next.tabId &&
     prev.isFocused === next.isFocused &&
-    prev.canReference === next.canReference &&
+    prev.getCanReference === next.getCanReference &&
     prev.isStarterPlaceholder === next.isStarterPlaceholder &&
     prev.isRejected === next.isRejected &&
     prev.isCopied === next.isCopied &&
@@ -1247,251 +1265,250 @@ function areSheetRowPropsEqual(prev: SheetRowItemProps, next: SheetRowItemProps)
   );
 }
 
-const SheetRowItem = React.memo<SheetRowItemProps>(
-  ({
-    rowId,
-    rowIndex,
-    text,
-    tabId,
-    ev,
-    isFocused,
-    canReference,
-    isStarterPlaceholder,
-    isRejected,
-    isCopied,
-    showTourCaret,
-    sheetWidth,
-    answerColRatio,
-    settings,
-    registerInputRef,
-    onRowFocus,
-    onCursorSync,
-    onTextChange,
-    onKeyDown,
-    onPaste,
-    onSeparatorClick,
-    onCommandChipClick,
-    onAnswerClick,
-    onCopyClick,
-  }) => {
-    const isSeparator = ev?.kind === 'separator';
-    const isHeading = ev?.kind === 'heading';
-    const resultLayout =
-      ev?.formatted && ev.kind !== 'command'
-        ? computeResultDisplay(ev, sheetWidth, answerColRatio, settings)
-        : null;
+const SheetRowItem = React.memo(function SheetRowItem({
+  rowId,
+  rowIndex,
+  text,
+  tabId,
+  ev,
+  isFocused,
+  getCanReference,
+  isStarterPlaceholder,
+  isRejected,
+  isCopied,
+  showTourCaret,
+  sheetWidth,
+  answerColRatio,
+  settings,
+  registerInputRef,
+  onRowFocus,
+  onCursorSync,
+  onTextChange,
+  onKeyDown,
+  onPaste,
+  onSeparatorClick,
+  onCommandChipClick,
+  onAnswerClick,
+  onCopyClick,
+}: SheetRowItemProps) {
+  const isSeparator = ev?.kind === 'separator';
+  const isHeading = ev?.kind === 'heading';
+  const resultLayout =
+    ev?.formatted && ev.kind !== 'command'
+      ? computeResultDisplay(ev, sheetWidth, answerColRatio, settings)
+      : null;
 
-    return (
+  const handleInputRef = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      registerInputRef(rowId, el);
+    },
+    [registerInputRef, rowId]
+  );
+
+  const updateResultChipTitle = (btn: HTMLButtonElement) => {
+    if (!ev?.formatted || !resultLayout) return;
+    btn.title = formatResultChipTitle(
+      ev.formatted,
+      resultLayout.showExactTip,
+      getCanReference(rowIndex),
+      ev.assignedVar ?? ev.autoVar ?? 'this answer'
+    );
+  };
+
+  return (
+    <div
+      data-tour-row={rowId}
+      className={[
+        'calc-row',
+        isFocused || showTourCaret ? 'is-focused' : '',
+        isSeparator ? 'is-separator-row' : '',
+        isHeading ? 'is-heading-row' : '',
+        isStarterPlaceholder ? 'is-starter-row' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      onClick={() => {
+        if (isSeparator && !isFocused) {
+          onSeparatorClick(rowId, text.length);
+        }
+      }}
+    >
+      {isSeparator && <div className="visual-separator-rule" aria-hidden="true" />}
+
       <div
-        data-tour-row={rowId}
-        className={[
-          'calc-row',
-          isFocused || showTourCaret ? 'is-focused' : '',
-          isSeparator ? 'is-separator-row' : '',
-          isHeading ? 'is-heading-row' : '',
-          isStarterPlaceholder ? 'is-starter-row' : '',
-        ]
-          .filter(Boolean)
-          .join(' ')}
-        onClick={() => {
-          if (isSeparator && !isFocused) {
-            onSeparatorClick(rowId, text.length);
-          }
-        }}
+        className={`expr-cell ${isSeparator && !isFocused && !showTourCaret ? 'separator-unfocused' : ''}`}
       >
-        {isSeparator && <div className="visual-separator-rule" aria-hidden="true" />}
-
-        <div
-          className={`expr-cell ${isSeparator && !isFocused && !showTourCaret ? 'separator-unfocused' : ''}`}
-        >
-          <div className="expr-highlight-layer" aria-hidden="true">
-            {ev && ev.highlights.length > 0 ? (
-              <>
-                {ev.highlights.map((span, sIdx) => {
-                  const prevChar =
-                    span.text.length >= 2
-                      ? span.text[span.text.length - 2]
-                      : (ev.highlights[sIdx - 1]?.text.slice(-1) ?? '');
-                  const nextChar = ev.highlights[sIdx + 1]?.text[0] ?? '';
-                  const needsHyphenWbr =
-                    span.text.endsWith('-') &&
-                    /[A-Za-z0-9]/.test(prevChar) &&
-                    /[\d√]/.test(nextChar);
-                  return (
-                    <React.Fragment key={sIdx}>
-                      <span
-                        className={`tok tok-${span.type}${span.category ? ` tok-unit-${span.category}` : ''}`}
-                      >
-                        {span.text}
-                      </span>
-                      {needsHyphenWbr ? <wbr /> : null}
-                    </React.Fragment>
-                  );
-                })}
-                {showTourCaret && <span className="tour-typing-caret" />}
-                {rowIndex === 0 && isBareHeadingPrompt(text) && (
-                  <span className="tok-placeholder">
-                    {text.endsWith(' ') ? '' : ' '}
-                    {`Sheet name (e.g. ${pickSuggestionForTab(tabId)})…`}
-                  </span>
-                )}
-              </>
-            ) : (
-              <>
-                {showTourCaret && <span className="tour-typing-caret" />}
+        <div className="expr-highlight-layer" aria-hidden="true">
+          {ev && ev.highlights.length > 0 ? (
+            <>
+              {ev.highlights.map((span, sIdx) => {
+                const prevChar =
+                  span.text.length >= 2
+                    ? span.text[span.text.length - 2]
+                    : (ev.highlights[sIdx - 1]?.text.slice(-1) ?? '');
+                const nextChar = ev.highlights[sIdx + 1]?.text[0] ?? '';
+                const needsHyphenWbr =
+                  span.text.endsWith('-') && /[A-Za-z0-9]/.test(prevChar) && /[\d√]/.test(nextChar);
+                return (
+                  <React.Fragment key={sIdx}>
+                    <span
+                      className={`tok tok-${span.type}${span.category ? ` tok-unit-${span.category}` : ''}`}
+                    >
+                      {span.text}
+                    </span>
+                    {needsHyphenWbr ? <wbr /> : null}
+                  </React.Fragment>
+                );
+              })}
+              {showTourCaret && <span className="tour-typing-caret" />}
+              {rowIndex === 0 && isBareHeadingPrompt(text) && (
                 <span className="tok-placeholder">
-                  {isStarterPlaceholder
-                    ? 'Type a calculation, /units, /char, or /help…'
-                    : text.length > 0
-                      ? `${text}\u200B`
-                      : '\u200B'}
+                  {text.endsWith(' ') ? '' : ' '}
+                  {`Sheet name (e.g. ${pickSuggestionForTab(tabId)})…`}
                 </span>
-              </>
-            )}
-          </div>
-
-          <textarea
-            ref={(el) => registerInputRef(rowId, el)}
-            rows={1}
-            className="expr-input"
-            value={text}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoComplete="off"
-            autoCorrect="off"
-            aria-label={`Line ${rowIndex + 1} expression`}
-            aria-invalid={ev?.refError ? true : undefined}
-            aria-describedby={ev?.refError ? `ref-err-${rowId}` : undefined}
-            onScroll={(e) => {
-              if (e.currentTarget.scrollTop !== 0) {
-                e.currentTarget.scrollTop = 0;
-              }
-            }}
-            onFocus={(e) => onRowFocus(rowIndex, e.currentTarget)}
-            onClick={(e) => onCursorSync(rowIndex, e.currentTarget)}
-            onSelect={(e) => onCursorSync(rowIndex, e.currentTarget)}
-            onKeyUp={(e) => {
-              if (e.key === 'Tab' || e.key === 'Shift') return;
-              onCursorSync(rowIndex, e.currentTarget);
-            }}
-            onChange={(e) => onTextChange(rowIndex, e.target.value, e.currentTarget)}
-            onKeyDown={(e) => onKeyDown(e, rowIndex)}
-            onPaste={(e) => onPaste(e, rowIndex)}
-          />
+              )}
+            </>
+          ) : (
+            <>
+              {showTourCaret && <span className="tour-typing-caret" />}
+              <span className="tok-placeholder">
+                {isStarterPlaceholder
+                  ? 'Type a calculation, /units, /char, or /help…'
+                  : text.length > 0
+                    ? `${text}\u200B`
+                    : '\u200B'}
+              </span>
+            </>
+          )}
         </div>
 
-        {!isSeparator && !isHeading && !isStarterPlaceholder && (
-          <div className="result-cell">
-            {ev?.refError ? (
-              <span
-                id={`ref-err-${rowId}`}
-                role="alert"
-                className="result-ref-error"
-                title={ev.refError}
-              >
-                ↑ can’t ref below
-              </span>
-            ) : ev?.kind === 'command' ? (
+        <textarea
+          ref={handleInputRef}
+          rows={1}
+          className="expr-input"
+          value={text}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoComplete="off"
+          autoCorrect="off"
+          aria-label={`Line ${rowIndex + 1} expression`}
+          aria-invalid={ev?.refError ? true : undefined}
+          aria-describedby={ev?.refError ? `ref-err-${rowId}` : undefined}
+          onScroll={(e) => {
+            if (e.currentTarget.scrollTop !== 0) {
+              e.currentTarget.scrollTop = 0;
+            }
+          }}
+          onFocus={(e) => onRowFocus(rowIndex, e.currentTarget)}
+          onClick={(e) => onCursorSync(rowIndex, e.currentTarget)}
+          onSelect={(e) => onCursorSync(rowIndex, e.currentTarget)}
+          onKeyUp={(e) => {
+            if (e.key === 'Tab' || e.key === 'Shift') return;
+            onCursorSync(rowIndex, e.currentTarget);
+          }}
+          onChange={(e) => onTextChange(rowIndex, e.target.value, e.currentTarget)}
+          onKeyDown={(e) => onKeyDown(e, rowIndex)}
+          onPaste={(e) => onPaste(e, rowIndex)}
+        />
+      </div>
+
+      {!isSeparator && !isHeading && !isStarterPlaceholder && (
+        <div className="result-cell">
+          {ev?.refError ? (
+            <span
+              id={`ref-err-${rowId}`}
+              role="alert"
+              className="result-ref-error"
+              title={ev.refError}
+            >
+              ↑ can’t ref below
+            </span>
+          ) : ev?.kind === 'command' ? (
+            <button
+              type="button"
+              className="result-chip result-command-chip"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onCommandChipClick(rowIndex)}
+            >
+              {ev.formatted}
+            </button>
+          ) : ev?.formatted && resultLayout ? (
+            <div
+              className={[
+                'result-group',
+                isRejected ? 'is-rejected' : '',
+                isCopied ? 'is-copied' : '',
+                resultLayout.isOverflowing ? 'is-overflowing' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {resultLayout.showBadge ? (
+                <span className="var-badge var-badge-ans" title={`Referenced as ${ev.autoVar}`}>
+                  {ev.autoVar}
+                </span>
+              ) : null}
+
               <button
                 type="button"
-                className="result-chip result-command-chip"
+                className={`result-chip ${resultLayout.showExactTip ? 'is-compacted' : ''}`}
+                data-exact-tip={resultLayout.showExactTip ? ev.formatted : undefined}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onCommandChipClick(rowIndex)}
+                onClick={(e) => onAnswerClick(e, rowIndex)}
+                onPointerEnter={(e) => updateResultChipTitle(e.currentTarget)}
+                onFocus={(e) => updateResultChipTitle(e.currentTarget)}
               >
-                {ev.formatted}
+                <span className="result-value-text">{resultLayout.displayValue}</span>
               </button>
-            ) : ev?.formatted && resultLayout ? (
-              <div
-                className={[
-                  'result-group',
-                  isRejected ? 'is-rejected' : '',
-                  isCopied ? 'is-copied' : '',
-                  resultLayout.isOverflowing ? 'is-overflowing' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
+
+              <button
+                type="button"
+                className={`copy-mini-btn ${isCopied ? 'is-copied' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onCopyClick(rowIndex)}
+                title={
+                  isCopied
+                    ? 'Copied!'
+                    : resultLayout.showExactTip
+                      ? `Copy exact value (${ev.formatted})`
+                      : 'Copy result to clipboard'
+                }
+                aria-label={`Copy ${ev.formatted}`}
               >
-                {resultLayout.showBadge ? (
-                  <span
-                    className="var-badge var-badge-ans"
-                    title={`Referenced as ${ev.autoVar}`}
-                  >
-                    {ev.autoVar}
-                  </span>
-                ) : null}
-
-                <button
-                  type="button"
-                  className={`result-chip ${resultLayout.showExactTip ? 'is-compacted' : ''}`}
-                  data-exact-tip={resultLayout.showExactTip ? ev.formatted : undefined}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={(e) => onAnswerClick(e, rowIndex)}
-                  title={
-                    resultLayout.showExactTip
-                      ? `${ev.formatted} · ${
-                          canReference
-                            ? `Click to reference ${ev.assignedVar ?? ev.autoVar ?? 'this answer'} · ⌥Click to copy exact`
-                            : '⌥Click to copy exact'
-                        }`
-                      : canReference
-                        ? `Click to reference ${ev.assignedVar ?? ev.autoVar ?? 'this answer'} at cursor · ⌥Click to copy`
-                        : 'Move cursor to a row below to reference · ⌥Click to copy'
-                  }
-                >
-                  <span className="result-value-text">{resultLayout.displayValue}</span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`copy-mini-btn ${isCopied ? 'is-copied' : ''}`}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => onCopyClick(rowIndex)}
-                  title={
-                    isCopied
-                      ? 'Copied!'
-                      : resultLayout.showExactTip
-                        ? `Copy exact value (${ev.formatted})`
-                        : 'Copy result to clipboard'
-                  }
-                  aria-label={`Copy ${ev.formatted}`}
-                >
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    {isCopied ? (
-                      <path
-                        d="M3 8.5l3 3 7-7"
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  {isCopied ? (
+                    <path
+                      d="M3 8.5l3 3 7-7"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    <>
+                      <rect
+                        x="5.5"
+                        y="5.5"
+                        width="8"
+                        height="8"
+                        rx="1.5"
                         stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
+                        strokeWidth="1.4"
                       />
-                    ) : (
-                      <>
-                        <rect
-                          x="5.5"
-                          y="5.5"
-                          width="8"
-                          height="8"
-                          rx="1.5"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                        <path
-                          d="M3.5 10.5H3A1.5 1.5 0 011.5 9V3A1.5 1.5 0 013 1.5h6A1.5 1.5 0 0110.5 3v.5"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          strokeLinecap="round"
-                        />
-                      </>
-                    )}
-                  </svg>
-                </button>
-              </div>
-            ) : null}
-          </div>
-        )}
-      </div>
-    );
-  },
-  areSheetRowPropsEqual
-);
-SheetRowItem.displayName = 'SheetRowItem';
+                      <path
+                        d="M3.5 10.5H3A1.5 1.5 0 011.5 9V3A1.5 1.5 0 013 1.5h6A1.5 1.5 0 0110.5 3v.5"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                      />
+                    </>
+                  )}
+                </svg>
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}, areSheetRowPropsEqual);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CalculatorTab, EvaluatedRow } from '../types';
+import type { CalculatorTab, EvaluatedRow } from '../types';
 import { formatSheetAsCsv, formatSheetAsMarkdown } from './exporter';
 
 function makeTab(lines: string[]): CalculatorTab {
@@ -38,7 +38,7 @@ describe('formatSheetAsCsv', () => {
   it('neutralizes spreadsheet formula triggers while preserving plain negative numbers', () => {
     const lines = [
       '=SUM(1,1)',
-      '+cmd|\' /C calc\'!A0',
+      "+cmd|' /C calc'!A0",
       '-2 + 1',
       '@IMPORTXML("https://example.com","//a")',
       '\t=1+1',
@@ -50,7 +50,10 @@ describe('formatSheetAsCsv', () => {
       makeEval(lines, ['2', '', '-1', '', '', '', '-42.5']),
       '-42.5'
     );
-    const rows = csv.replace(/^\uFEFF/, '').trim().split('\r\n');
+    const rows = csv
+      .replace(/^\uFEFF/, '')
+      .trim()
+      .split('\r\n');
     expect(rows[1]).toBe('1,"\'=SUM(1,1)",2,');
     expect(rows[2]).toContain("'+cmd|");
     expect(rows[3]).toBe("3,'-2 + 1,-1,");

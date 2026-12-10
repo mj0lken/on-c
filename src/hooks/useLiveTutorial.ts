@@ -1,14 +1,6 @@
-import { RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppHandle } from '../App';
-import { SheetRow } from '../types';
-
-export type TourStepId = 'math' | 'currency' | 'char' | 'units' | 'help' | 'settings';
-
-export interface TourStepMeta {
-  id: TourStepId;
-  label: string;
-  shortHint: string;
-}
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AppHandle } from '../App';
+import type { SheetRow } from '../types';
 
 export interface TourCursorPatch {
   visible?: boolean;
@@ -39,17 +31,7 @@ function scaleTourMs(ms: number): number {
   return Math.max(16, Math.round(ms / TOUR_SPEED));
 }
 
-export const TOUR_STEPS: ReadonlyArray<TourStepMeta> = [
-  { id: 'math', label: 'Math & ans', shortHint: 'Headings, expressions & ans chaining' },
-  { id: 'currency', label: 'Currency', shortHint: 'Live FX conversion & block sum' },
-  { id: 'char', label: '/char', shortHint: 'Persistent left wing for searchable math symbols' },
-  { id: 'units', label: '/units', shortHint: 'Persistent right wing for direct unit insertion' },
-  { id: 'help', label: '/help', shortHint: 'Click /help for searchable syntax reference' },
-  { id: 'settings', label: 'Settings', shortHint: 'Click gear icon for 180° preferences & theme switch' },
-];
-
 interface TimelineFrame {
-  step: TourStepId;
   delayMs: number;
   cursor?: TourCursorPatch;
   run: (app: AppHandle) => void;
@@ -85,14 +67,10 @@ const UNITS_FINISHED_ROWS: SheetRow[] = [
   { id: 't-11', text: 'Distance: 5 km in mi' },
 ];
 
-const FINAL_TOUR_ROWS: SheetRow[] = [
-  ...UNITS_FINISHED_ROWS,
-  { id: 't-12', text: '' },
-];
+const FINAL_TOUR_ROWS: SheetRow[] = [...UNITS_FINISHED_ROWS, { id: 't-12', text: '' }];
 
 function appendTypingFrames(
   frames: TimelineFrame[],
-  step: TourStepId,
   prefixRows: ReadonlyArray<SheetRow>,
   rowId: string,
   targetText: string,
@@ -108,7 +86,6 @@ function appendTypingFrames(
       { id: rowId, text: partial, ...(i === targetText.length && autoVar ? { autoVar } : {}) },
     ];
     frames.push({
-      step,
       delayMs: i === targetText.length ? afterLinePauseMs : charDelayMs,
       run: (app) => app.setTourRows(snapshot, rowId),
     });
@@ -119,24 +96,11 @@ function appendTypingFrames(
   ];
 }
 
-function buildTutorialTimeline(): {
-  frames: TimelineFrame[];
-  stepStartIndex: Record<TourStepId, number>;
-} {
+function buildTutorialTimeline(): TimelineFrame[] {
   const frames: TimelineFrame[] = [];
-  const stepStartIndex: Record<TourStepId, number> = {
-    math: 0,
-    currency: 0,
-    char: 0,
-    units: 0,
-    help: 0,
-    settings: 0,
-  };
 
   // --- STEP 1: MATH & ANS ---
-  stepStartIndex.math = frames.length;
   frames.push({
-    step: 'math',
     delayMs: 420,
     cursor: {
       visible: true,
@@ -157,7 +121,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'math',
     delayMs: 220,
     cursor: {
       visible: true,
@@ -171,7 +134,6 @@ function buildTutorialTimeline(): {
 
   // Gently park cursor aside so the sheet text & results remain unobstructed while typing
   frames.push({
-    step: 'math',
     delayMs: 120,
     cursor: {
       visible: true,
@@ -182,43 +144,13 @@ function buildTutorialTimeline(): {
     run: () => {},
   });
 
-  let rows = appendTypingFrames(
-    frames,
-    'math',
-    [],
-    't-1',
-    '# Studio Trip',
-    '# ',
-    36,
-    320
-  );
-  rows = appendTypingFrames(
-    frames,
-    'math',
-    rows,
-    't-2',
-    '120 + 45 * 3',
-    '',
-    32,
-    360,
-    'ans1'
-  );
-  rows = appendTypingFrames(
-    frames,
-    'math',
-    rows,
-    't-3',
-    'ans - 15% // discount',
-    '',
-    30,
-    400
-  );
-  rows = appendTypingFrames(frames, 'math', rows, 't-4', '---', '', 50, 280);
+  let rows = appendTypingFrames(frames, [], 't-1', '# Studio Trip', '# ', 36, 320);
+  rows = appendTypingFrames(frames, rows, 't-2', '120 + 45 * 3', '', 32, 360, 'ans1');
+  rows = appendTypingFrames(frames, rows, 't-3', 'ans - 15% // discount', '', 30, 400);
+  rows = appendTypingFrames(frames, rows, 't-4', '---', '', 50, 280);
 
   // --- STEP 2: CURRENCY ---
-  stepStartIndex.currency = frames.length;
   frames.push({
-    step: 'currency',
     delayMs: 320,
     cursor: {
       visible: true,
@@ -237,7 +169,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'currency',
     delayMs: 180,
     cursor: {
       visible: true,
@@ -250,43 +181,14 @@ function buildTutorialTimeline(): {
   });
 
   rows = cloneRows(MATH_FINISHED_ROWS);
-  rows = appendTypingFrames(
-    frames,
-    'currency',
-    rows,
-    't-5',
-    '# Expenses in EUR',
-    '',
-    26,
-    220
-  );
-  rows = appendTypingFrames(
-    frames,
-    'currency',
-    rows,
-    't-6',
-    'Flight: $850 in EUR',
-    '',
-    32,
-    360
-  );
-  rows = appendTypingFrames(
-    frames,
-    'currency',
-    rows,
-    't-7',
-    'Hotel: 4 200 SEK in EUR',
-    '',
-    32,
-    360
-  );
-  rows = appendTypingFrames(frames, 'currency', rows, 't-8', 'sum', '', 60, 420);
-  rows = appendTypingFrames(frames, 'currency', rows, 't-9', '---', '', 50, 260);
+  rows = appendTypingFrames(frames, rows, 't-5', '# Expenses in EUR', '', 26, 220);
+  rows = appendTypingFrames(frames, rows, 't-6', 'Flight: $850 in EUR', '', 32, 360);
+  rows = appendTypingFrames(frames, rows, 't-7', 'Hotel: 4 200 SEK in EUR', '', 32, 360);
+  rows = appendTypingFrames(frames, rows, 't-8', 'sum', '', 60, 420);
+  rows = appendTypingFrames(frames, rows, 't-9', '---', '', 50, 260);
 
   // --- STEP 3: /char QUICK SYMBOLS (CURSOR CLICKS /char BUTTON) ---
-  stepStartIndex.char = frames.length;
   frames.push({
-    step: 'char',
     delayMs: 220,
     cursor: {
       visible: true,
@@ -304,20 +206,10 @@ function buildTutorialTimeline(): {
   });
 
   rows = cloneRows(CURRENCY_FINISHED_ROWS);
-  rows = appendTypingFrames(
-    frames,
-    'char',
-    rows,
-    't-10',
-    'Ramp angle: sin 30',
-    '',
-    34,
-    240
-  );
+  rows = appendTypingFrames(frames, rows, 't-10', 'Ramp angle: sin 30', '', 34, 240);
 
   // Glide cursor deliberately down-left to the `/char` button
   frames.push({
-    step: 'char',
     delayMs: 520,
     cursor: {
       visible: true,
@@ -332,7 +224,6 @@ function buildTutorialTimeline(): {
 
   // Click `/char` button -> opens searchable symbol popover
   frames.push({
-    step: 'char',
     delayMs: 260,
     cursor: {
       visible: true,
@@ -345,7 +236,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'char',
     delayMs: 380,
     cursor: {
       visible: true,
@@ -360,7 +250,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'char',
     delayMs: 180,
     cursor: {
       visible: true,
@@ -374,7 +263,6 @@ function buildTutorialTimeline(): {
 
   for (const q of ['d', 'de', 'deg']) {
     frames.push({
-      step: 'char',
       delayMs: q === 'deg' ? 480 : 95,
       run: (app) => app.setCharSearchForTour(q),
     });
@@ -382,7 +270,6 @@ function buildTutorialTimeline(): {
 
   // Glide cursor down to the `° Degrees` row in `/char` and click it
   frames.push({
-    step: 'char',
     delayMs: 420,
     cursor: {
       visible: true,
@@ -394,7 +281,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'char',
     delayMs: 240,
     cursor: {
       visible: true,
@@ -408,7 +294,6 @@ function buildTutorialTimeline(): {
 
   // Clicking `°` inserts it into the live sheet while `/char` stays open as a persistent left wing
   frames.push({
-    step: 'char',
     delayMs: 420,
     cursor: {
       visible: true,
@@ -422,13 +307,11 @@ function buildTutorialTimeline(): {
   });
 
   // --- STEP 4: /units RIGHT SIDE WING (OPENS ALONGSIDE /char FOR DIRECT UNIT INSERTION) ---
-  stepStartIndex.units = frames.length;
   rows = cloneRows(CHAR_FINISHED_ROWS);
-  rows = appendTypingFrames(frames, 'units', rows, 't-11', 'Distance: 5', '', 32, 220);
+  rows = appendTypingFrames(frames, rows, 't-11', 'Distance: 5', '', 32, 220);
 
   // Glide cursor to `/units` button and click -> opens persistent right wing alongside `/char`
   frames.push({
-    step: 'units',
     delayMs: 420,
     cursor: {
       visible: true,
@@ -442,7 +325,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'units',
     delayMs: 240,
     cursor: {
       visible: true,
@@ -455,7 +337,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'units',
     delayMs: 400,
     cursor: {
       visible: true,
@@ -472,7 +353,6 @@ function buildTutorialTimeline(): {
 
   // Click `Length` category chip
   frames.push({
-    step: 'units',
     delayMs: 240,
     cursor: {
       visible: true,
@@ -486,7 +366,6 @@ function buildTutorialTimeline(): {
 
   // Click `km` to insert directly into the uncovered sheet
   frames.push({
-    step: 'units',
     delayMs: 360,
     cursor: {
       visible: true,
@@ -498,7 +377,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'units',
     delayMs: 220,
     cursor: {
       visible: true,
@@ -518,7 +396,6 @@ function buildTutorialTimeline(): {
   // Type ` in` while `/units` stays open right beside the sheet
   rows = appendTypingFrames(
     frames,
-    'units',
     cloneRows(CHAR_FINISHED_ROWS),
     't-11',
     'Distance: 5 km in',
@@ -529,7 +406,6 @@ function buildTutorialTimeline(): {
 
   // Click `mi` to finish `Distance: 5 km in mi` -> `3.11 mi`
   frames.push({
-    step: 'units',
     delayMs: 340,
     cursor: {
       visible: true,
@@ -541,7 +417,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'units',
     delayMs: 220,
     cursor: {
       visible: true,
@@ -557,7 +432,6 @@ function buildTutorialTimeline(): {
 
   // Pause briefly so the visitor sees both side wings flanking the live calculation, then close `/units`
   frames.push({
-    step: 'units',
     delayMs: 650,
     cursor: {
       visible: true,
@@ -569,7 +443,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'units',
     delayMs: 220,
     cursor: {
       visible: true,
@@ -585,9 +458,7 @@ function buildTutorialTimeline(): {
   });
 
   // --- STEP 5: /help SYNTAX REFERENCE (CURSOR CLICKS /help BUTTON) ---
-  stepStartIndex.help = frames.length;
   frames.push({
-    step: 'help',
     delayMs: 460,
     cursor: {
       visible: true,
@@ -608,7 +479,6 @@ function buildTutorialTimeline(): {
 
   // Click `/help` button -> opens inline syntax reference
   frames.push({
-    step: 'help',
     delayMs: 250,
     cursor: {
       visible: true,
@@ -621,7 +491,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'help',
     delayMs: 420,
     cursor: {
       visible: true,
@@ -638,7 +507,6 @@ function buildTutorialTimeline(): {
 
   // Click `Currencies` topic chip
   frames.push({
-    step: 'help',
     delayMs: 240,
     cursor: {
       visible: true,
@@ -652,7 +520,6 @@ function buildTutorialTimeline(): {
 
   // Glide to `/help` search input and type `sek`
   frames.push({
-    step: 'help',
     delayMs: 360,
     cursor: {
       visible: true,
@@ -664,7 +531,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'help',
     delayMs: 180,
     cursor: {
       visible: true,
@@ -678,7 +544,6 @@ function buildTutorialTimeline(): {
 
   for (const q of ['s', 'se', 'sek']) {
     frames.push({
-      step: 'help',
       delayMs: q === 'sek' ? 920 : 90,
       run: (app) => app.setHelpFilterForTour(q, ['currency']),
     });
@@ -686,7 +551,6 @@ function buildTutorialTimeline(): {
 
   // Glide to `×` close button and click it
   frames.push({
-    step: 'help',
     delayMs: 400,
     cursor: {
       visible: true,
@@ -698,7 +562,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'help',
     delayMs: 220,
     cursor: {
       visible: true,
@@ -711,15 +574,12 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'help',
     delayMs: 320,
     run: (app) => app.closeHelpForTour(),
   });
 
   // --- STEP 5: SETTINGS (CURSOR CLICKS GEAR ICON -> 180° 3D FLIP) ---
-  stepStartIndex.settings = frames.length;
   frames.push({
-    step: 'settings',
     delayMs: 520,
     cursor: {
       visible: true,
@@ -740,7 +600,6 @@ function buildTutorialTimeline(): {
 
   // Click gear icon -> flips 180° to Settings back-face
   frames.push({
-    step: 'settings',
     delayMs: 260,
     cursor: {
       visible: true,
@@ -753,7 +612,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'settings',
     delayMs: 680,
     cursor: {
       visible: true,
@@ -766,7 +624,6 @@ function buildTutorialTimeline(): {
 
   // Click `Light` to switch theme at the end of the tutorial (flips calculator to light & page to dark)
   frames.push({
-    step: 'settings',
     delayMs: 260,
     cursor: {
       visible: true,
@@ -780,7 +637,6 @@ function buildTutorialTimeline(): {
 
   // Pause so visitor sees the switched theme in Settings
   frames.push({
-    step: 'settings',
     delayMs: 920,
     cursor: {
       visible: true,
@@ -793,7 +649,6 @@ function buildTutorialTimeline(): {
 
   // Glide cursor up to `← Back` and click it to rotate 180° back to sheet
   frames.push({
-    step: 'settings',
     delayMs: 460,
     cursor: {
       visible: true,
@@ -805,7 +660,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'settings',
     delayMs: 240,
     cursor: {
       visible: true,
@@ -818,7 +672,6 @@ function buildTutorialTimeline(): {
   });
 
   frames.push({
-    step: 'settings',
     delayMs: 650,
     cursor: {
       visible: false,
@@ -830,7 +683,7 @@ function buildTutorialTimeline(): {
     },
   });
 
-  return { frames, stepStartIndex };
+  return frames;
 }
 
 const INITIAL_CURSOR_STATE: TourCursorState = {
@@ -846,14 +699,11 @@ const INITIAL_CURSOR_STATE: TourCursorState = {
 };
 
 export interface LiveTutorialController {
-  activeStep: TourStepId;
   isPlaying: boolean;
   isFinished: boolean;
-  hasVisitorDataOnMount: boolean;
   cursor: TourCursorState;
   togglePlayPause: () => void;
   replayFromStart: () => void;
-  jumpToStep: (step: TourStepId) => void;
   yieldToVisitor: () => void;
 }
 
@@ -861,7 +711,6 @@ export function useLiveTutorial(
   appRef: RefObject<AppHandle | null>,
   suppressAutoStart = false
 ): LiveTutorialController {
-  const hasVisitorDataOnMount = false;
   const [prefersReducedMotion] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -870,30 +719,13 @@ export function useLiveTutorial(
 
   const shouldAutoStart = !suppressAutoStart && !prefersReducedMotion;
 
-  const [activeStep, setActiveStep] = useState<TourStepId>('math');
   const [isPlaying, setIsPlaying] = useState<boolean>(shouldAutoStart);
   const [isFinished, setIsFinished] = useState<boolean>(false);
   const [runEpoch, setRunEpoch] = useState<number>(0);
   const [cursor, setCursor] = useState<TourCursorState>(INITIAL_CURSOR_STATE);
 
   const needsTimeline = !suppressAutoStart || isPlaying;
-  const { frames, stepStartIndex } = useMemo(
-    () =>
-      needsTimeline
-        ? buildTutorialTimeline()
-        : {
-            frames: [] as TimelineFrame[],
-            stepStartIndex: {
-              math: 0,
-              currency: 0,
-              char: 0,
-              units: 0,
-              help: 0,
-              settings: 0,
-            } as Record<TourStepId, number>,
-          },
-    [needsTimeline]
-  );
+  const frames = useMemo(() => (needsTimeline ? buildTutorialTimeline() : []), [needsTimeline]);
 
   const frameIdxRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
@@ -947,7 +779,6 @@ export function useLiveTutorial(
       }
 
       const frame = frames[idx];
-      setActiveStep(frame.step);
 
       frame.run(app);
 
@@ -963,9 +794,7 @@ export function useLiveTutorial(
           offsetY: patch.offsetY !== undefined ? patch.offsetY : prev.offsetY,
           clicking: Boolean(patch.click),
           clickSeq: patch.click ? prev.clickSeq + 1 : prev.clickSeq,
-          topLayerBumpSeq: patch.bumpTopLayer
-            ? prev.topLayerBumpSeq + 1
-            : prev.topLayerBumpSeq,
+          topLayerBumpSeq: patch.bumpTopLayer ? prev.topLayerBumpSeq + 1 : prev.topLayerBumpSeq,
         }));
 
         if (patch.click) {
@@ -991,13 +820,8 @@ export function useLiveTutorial(
   const yieldToVisitor = useCallback(() => {
     clearScheduledFrame();
     hideCursorAndCaret();
-    setIsPlaying((prev) => {
-      if (prev) {
-        useDedicatedTabRef.current = true;
-      }
-      return false;
-    });
     useDedicatedTabRef.current = true;
+    setIsPlaying(false);
   }, [clearScheduledFrame, hideCursorAndCaret]);
 
   const togglePlayPause = useCallback(() => {
@@ -1020,37 +844,16 @@ export function useLiveTutorial(
     frameIdxRef.current = 0;
     sheetPreparedRef.current = false;
     setIsFinished(false);
-    setActiveStep('math');
     setRunEpoch((n) => n + 1);
     setIsPlaying(true);
   }, [clearScheduledFrame]);
 
-  const jumpToStep = useCallback(
-    (step: TourStepId) => {
-      clearScheduledFrame();
-      const app = appRef.current;
-      if (app && !sheetPreparedRef.current) {
-        sheetPreparedRef.current = true;
-        app.prepareTourSheet([{ id: 't-1', text: '# ' }], useDedicatedTabRef.current);
-      }
-      frameIdxRef.current = stepStartIndex[step];
-      setIsFinished(false);
-      setActiveStep(step);
-      setRunEpoch((n) => n + 1);
-      setIsPlaying(true);
-    },
-    [appRef, stepStartIndex, clearScheduledFrame]
-  );
-
   return {
-    activeStep,
     isPlaying,
     isFinished,
-    hasVisitorDataOnMount,
     cursor,
     togglePlayPause,
     replayFromStart,
-    jumpToStep,
     yieldToVisitor,
   };
 }

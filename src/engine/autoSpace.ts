@@ -1,4 +1,16 @@
 import { resolveCurrency } from './currencies';
+import {
+  AGGREGATE_FUNCTIONS,
+  ASCII_CONSTANTS,
+  CALLABLE_FUNCTIONS,
+  matchSticky,
+  OPERATOR_KEYWORDS,
+  PREPOSITION_KEYWORDS,
+  RE_NUM_STICKY,
+  RE_WORD_STICKY,
+  RE_WS_STICKY,
+  REF_KEYWORDS,
+} from './lexicon';
 import { resolveUnit } from './units';
 
 export interface AutoSpaceResult {
@@ -40,8 +52,9 @@ export function autoSpaceExpression(
   const commentIdx = nextText.indexOf('//');
   const codeEnd = commentIdx >= 0 ? commentIdx : nextText.length;
 
+  const codePart = nextText.slice(0, codeEnd);
   let i = 0;
-  const colonMatch = /^(\s*[A-Za-z][^=:]*:\s*)/.exec(nextText.slice(0, codeEnd));
+  const colonMatch = /^(\s*[A-Za-z][^=:]*:\s*)/.exec(codePart);
   if (colonMatch) {
     i = colonMatch[1].length;
   }
@@ -49,12 +62,13 @@ export function autoSpaceExpression(
   const insertPositions: number[] = [];
 
   while (i < codeEnd) {
-    const rest = nextText.slice(i, codeEnd);
-
-    if (/\s/.test(rest[0])) {
-      i += 1;
+    const wsMatch = matchSticky(RE_WS_STICKY, codePart, i);
+    if (wsMatch) {
+      i += wsMatch[0].length;
       continue;
     }
+
+    const rest = codePart.slice(i);
 
     // Preserve hex / binary / octal literals even while mid-typing (`0x`, `0b`, `0o`)
     const baseMatch = /^(?:0x[0-9a-fA-F_]*|0b[01_]*|0o[0-7_]*)/i.exec(rest);
@@ -64,20 +78,17 @@ export function autoSpaceExpression(
     }
 
     // Skip identifiers / variables (protects `ans1`, `x2m`, `v2gb`, etc.)
-    const identMatch = /^[A-Za-z_\u03C0\u03C4\u03C6][A-Za-z0-9_]*/.exec(rest);
+    const identMatch = matchSticky(RE_WORD_STICKY, codePart, i);
     if (identMatch) {
       i += identMatch[0].length;
       continue;
     }
 
     // Match standalone numeric literal
-    const numMatch =
-      /^(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:_\d+)*(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/i.exec(
-        rest
-      );
+    const numMatch = matchSticky(RE_NUM_STICKY, codePart, i);
     if (numMatch) {
       const numEnd = i + numMatch[0].length;
-      const afterNum = nextText.slice(numEnd, codeEnd);
+      const afterNum = codePart.slice(numEnd);
 
       const unitOrCurrMatch =
         /^(?:(?:mm|cm|m|km|in|ft)²|(?:cm|m|km|in|ft)2(?![A-Za-z0-9_])|km\/h(?![A-Za-z0-9_])|m\/s(?![A-Za-z0-9_])|[A-Za-z]+)/i.exec(
@@ -132,59 +143,21 @@ export function autoSpaceExpression(
 }
 
 const BUILTIN_OPERAND_WORDS = new Set([
-  'ans',
-  'prev',
-  'sum',
-  'total',
-  'avg',
-  'average',
-  'mean',
-  'pi',
-  'e',
-  'tau',
-  'phi',
+  ...REF_KEYWORDS,
+  ...AGGREGATE_FUNCTIONS,
+  ...ASCII_CONSTANTS,
 ]);
 
 const NON_ADD_KEYWORDS = new Set([
-  'in',
-  'to',
-  'as',
-  'of',
-  'off',
-  'on',
-  'plus',
-  'minus',
-  'times',
-  'mul',
-  'over',
-  'mod',
-  'modulo',
-  'and',
+  ...PREPOSITION_KEYWORDS,
+  ...OPERATOR_KEYWORDS,
+  ...CALLABLE_FUNCTIONS,
   'or',
-  'xor',
   'from',
   'since',
   'until',
   'before',
   'after',
-  'sqrt',
-  'cbrt',
-  'sin',
-  'cos',
-  'tan',
-  'asin',
-  'acos',
-  'atan',
-  'ln',
-  'log',
-  'log2',
-  'log10',
-  'abs',
-  'round',
-  'floor',
-  'ceil',
-  'exp',
-  'fact',
 ]);
 
 function endsWithMathOperand(

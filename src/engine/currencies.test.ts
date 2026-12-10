@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ExchangeRatesState,
+  type ExchangeRatesState,
   FX_MIN_INTERVAL_MS,
   getCurrencyInfo,
   hydrateAllCurrencies,
@@ -12,7 +12,11 @@ import {
 } from './currencies';
 
 const HOUR = 60 * 60 * 1000;
-const state = (updatedAgoMs: number | null, nextInMs: number | null, now: number): ExchangeRatesState => ({
+const state = (
+  updatedAgoMs: number | null,
+  nextInMs: number | null,
+  now: number
+): ExchangeRatesState => ({
   rates: {},
   source: 'cached',
   updatedAt: updatedAgoMs === null ? null : new Date(now - updatedAgoMs).toISOString(),

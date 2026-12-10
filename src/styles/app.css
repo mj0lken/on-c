@@ -291,7 +291,7 @@ html:has(.app-stage.is-tauri) #root {
  * `accent-color`, `caret-color`, `scrollbar-color`) because `light-dark()` resolves at computed-value time.
  */
 .calculator-theme-scope:is([data-calc-resolved='dark'], [data-calc-theme='dark']:not([data-calc-resolved]))
-  :is(.calc-face, .calc-side-wing, .calc-bottom-tray, .help-dialog, [popover].symbol-more-popover, [popover].export-menu-popover, [popover].help-info-popover, [popover].update-hint-popover) {
+  [data-calc-surface] {
   color-scheme: dark;
   color-scheme: only dark;
   --bg-surface: var(--bg-surface-dark);
@@ -328,7 +328,7 @@ html:has(.app-stage.is-tauri) #root {
 }
 
 .calculator-theme-scope:is([data-calc-resolved='light'], [data-calc-theme='light']:not([data-calc-resolved]))
-  :is(.calc-face, .calc-side-wing, .calc-bottom-tray, .help-dialog, [popover].symbol-more-popover, [popover].export-menu-popover, [popover].help-info-popover, [popover].update-hint-popover) {
+  [data-calc-surface] {
   color-scheme: light;
   color-scheme: only light;
   --bg-surface: var(--bg-surface-light);
@@ -616,11 +616,6 @@ html:has(.app-stage.is-tauri) #root {
   max-height: none;
 }
 
-.sym-more-btn[aria-expanded='true'] {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .calc-flipper {
   position: relative;
   width: 100%;
@@ -858,12 +853,16 @@ html:has(.app-stage.is-tauri) #root {
   scale: 1.1;
 }
 
-[popover].update-hint-popover {
-  padding: 5px 9px;
-  border-radius: 6px;
+/* Shared base styling for calculator popovers */
+[popover].calc-popover {
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
   color: var(--text-primary);
+}
+
+[popover].update-hint-popover {
+  padding: 5px 9px;
+  border-radius: 6px;
   font-family: var(--font-ui);
   font-size: 11.5px;
   font-weight: 500;
@@ -1035,16 +1034,11 @@ progress.loading-spinner:indeterminate {
   gap: 4px;
 }
 
-.tablist-scroller {
-  display: flex;
-  align-items: center;
-  height: 100%;
-  gap: 4px;
+/* Shared horizontal scroll-snap + edge-fade mask utility */
+.scroll-fade-x {
   overflow-x: auto;
   scrollbar-width: none;
   scroll-snap-type: inline proximity;
-  scroll-padding-inline: var(--fade-size);
-  interpolate-size: allow-keywords;
   --fade-size: 1.25rem;
   --fade-start: 0px;
   --fade-end: 0px;
@@ -1076,8 +1070,17 @@ progress.loading-spinner:indeterminate {
   }
 }
 
-.tablist-scroller::-webkit-scrollbar {
+.scroll-fade-x::-webkit-scrollbar {
   display: none;
+}
+
+.tablist-scroller {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  gap: 4px;
+  scroll-padding-inline: var(--fade-size);
+  interpolate-size: allow-keywords;
 }
 
 /* Style selected tab from [aria-selected="true"] in high-contrast pill, with close button inside the pill */
@@ -1962,9 +1965,6 @@ progress.loading-spinner:indeterminate {
   max-height: 290px;
   padding: 0;
   border-radius: 9px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  color: var(--text-primary);
   box-shadow: 0 16px 38px rgba(0, 0, 0, 0.28);
   overflow: hidden;
 }
@@ -1991,17 +1991,8 @@ progress.loading-spinner:indeterminate {
   flex-direction: column;
 }
 
-.symbol-search-wrap {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--separator-rule);
-  flex-shrink: 0;
-}
-
-.symbol-search-bar {
+/* Unified compact search bar shared across /char, /units, /help, and CurrencyBrowser */
+.compact-search-bar {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2010,7 +2001,7 @@ progress.loading-spinner:indeterminate {
   flex-shrink: 0;
 }
 
-.symbol-search-box {
+.compact-search-box {
   margin: 0;
   flex: 1;
   min-width: 0;
@@ -2023,13 +2014,13 @@ progress.loading-spinner:indeterminate {
   flex-shrink: 0;
 }
 
-.symbol-search-icon {
+.compact-search-icon {
   color: var(--text-muted);
   flex-shrink: 0;
   pointer-events: none;
 }
 
-.symbol-search-input {
+.compact-search-input {
   flex: 1;
   min-width: 0;
   height: 26px;
@@ -2043,13 +2034,11 @@ progress.loading-spinner:indeterminate {
   outline: none;
 }
 
-.symbol-search-input::placeholder {
+.compact-search-input::placeholder {
   color: var(--text-muted);
 }
 
-.symbol-search-bar:has(.symbol-search-input:focus-visible),
-.symbol-search-wrap:has(.symbol-search-input:focus-visible),
-.help-compact-bar:has(.help-search-input:focus-visible) {
+.compact-search-bar:has(.compact-search-input:focus-visible) {
   border-bottom-color: var(--accent);
 }
 
@@ -2165,9 +2154,6 @@ progress.loading-spinner:indeterminate {
   width: min(86vw, 206px);
   padding: 4px;
   border-radius: 9px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  color: var(--text-primary);
   box-shadow: 0 16px 38px rgba(0, 0, 0, 0.28);
   overflow: hidden;
 }
@@ -2906,48 +2892,6 @@ dialog::backdrop {
   overflow: hidden;
 }
 
-/* Row 1: Calm Flush Search Bar + Close */
-.help-compact-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 9px 7px 12px;
-  border-bottom: 1px solid var(--separator-rule);
-}
-
-.help-search-box {
-  margin: 0;
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.help-search-icon {
-  color: var(--text-muted);
-  flex-shrink: 0;
-  pointer-events: none;
-}
-
-.help-search-input {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: 12.5px;
-  outline: none;
-}
-
-.help-search-input::placeholder {
-  color: var(--text-muted);
-}
-
 .help-close-form {
   margin: 0;
   display: flex;
@@ -2961,43 +2905,7 @@ dialog::backdrop {
   gap: 3px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--separator-rule);
-  overflow-x: auto;
-  scrollbar-width: none;
-  scroll-snap-type: inline proximity;
   scroll-padding-inline: 10px;
-  --fade-size: 1.25rem;
-  --fade-start: 0px;
-  --fade-end: 0px;
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    #000 var(--fade-start),
-    #000 calc(100% - var(--fade-end)),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    #000 var(--fade-start),
-    #000 calc(100% - var(--fade-end)),
-    transparent 100%
-  );
-
-  @media (prefers-reduced-motion: no-preference) {
-    transition: --fade-start 0.16s ease, --fade-end 0.16s ease;
-  }
-
-  &.more-start {
-    --fade-start: var(--fade-size);
-  }
-
-  &.more-end {
-    --fade-end: var(--fade-size);
-  }
-}
-
-.help-topics-bar::-webkit-scrollbar {
-  display: none;
 }
 
 .topic-chip {
@@ -3191,9 +3099,6 @@ dialog::backdrop {
   width: min(88vw, 290px);
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  color: var(--text-primary);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.32);
 }
 

@@ -33,13 +33,11 @@ git log "$PREV..HEAD" --oneline
 
 ## 3. Run Quality Gates
 
-Run all verification checks before cutting a tag:
+Run the shared verification suite before cutting a tag:
 ```bash
-npm run typecheck && npm test
-CARGO_TARGET_DIR=/tmp/onc-tauri-target cargo test --manifest-path src-tauri/Cargo.toml
-CARGO_TARGET_DIR=/tmp/onc-tauri-target cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= NO_PROXY=127.0.0.1,localhost npm run test:e2e
+./scripts/verify.sh
 ```
+This runs TypeScript typechecks (`src/` + `tsconfig.node.json`), Biome lint & format checks, Vitest unit tests, Playwright WebKit E2E tests, `cargo fmt --check`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, `npm run audit:npm`, and `cargo audit`.
 
 ## 4. Author Public-Friendly Categorized Release Notes
 
@@ -69,13 +67,12 @@ Translate the commits in `$PREV..HEAD` into clear, benefit-oriented release note
    ```bash
    ./scripts/release.sh <X.Y.Z> --notes-file /tmp/onc-release-notes-<X.Y.Z>.md
    ```
-   This runs tests, `cargo audit`, builds and verifies `build/on-c.app`, embeds the curated release notes into the annotated `v<X.Y.Z>` tag (`--cleanup=verbatim`), and pushes `v<X.Y.Z>` to `origin` so GitHub Actions builds, signs `latest.json`, publishes the GitHub Release, updates `mj0lken/homebrew-tap`, and triggers `pages.yml`.
+   This runs `./scripts/verify.sh`, builds and verifies `build/on-c.app` + codesign, embeds the curated release notes into the annotated `v<X.Y.Z>` tag (`--cleanup=verbatim`), and pushes `v<X.Y.Z>` to `origin` so GitHub Actions (`release.yml`) builds, signs `latest.json`, verifies assets, publishes the GitHub Release, updates `mj0lken/homebrew-tap`, and automatically triggers `pages.yml`.
 2. Verify the annotated tag preserved all Markdown headings verbatim:
    ```bash
    git for-each-ref "refs/tags/v<X.Y.Z>" --format='%(contents:body)'
    ```
-3. Dispatch the web deploy workflow and verify both `Release` and `Pages` runs are active:
+3. Verify the `Release` workflow run is active on GitHub Actions (`release.yml` dispatches `pages.yml` automatically after publishing):
    ```bash
-   gh workflow run pages.yml --repo mj0lken/on-c
    gh run list --repo mj0lken/on-c --limit 5
    ```

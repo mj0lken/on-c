@@ -28,6 +28,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/release-lib.sh
+source ./scripts/release-lib.sh
 
 REPO="mj0lken/on-c"
 TAP_DIR="${TAP_DIR:-$(cd .. && pwd)/homebrew-tap}"
@@ -72,14 +74,21 @@ step "Checking the repository and tools"
 git fetch -q origin --tags
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || require "HEAD isn't origin/main; pull first"
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then fail "$TAG already exists"; fi
-PREVIOUS=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+PREVIOUS=$(onc_resolve_previous_tag "$TAG")
 if [[ -n "$PREVIOUS" ]]; then
   NEWEST=$(printf '%s\n%s\n' "${PREVIOUS#v}" "$VERSION" | sort -V | tail -1)
   [[ "$NEWEST" == "$VERSION" && "${PREVIOUS#v}" != "$VERSION" ]] || fail "$VERSION isn't newer than $PREVIOUS"
 fi
 if $LOCAL_PUBLISH || $DRY_RUN; then
   if gh auth status >/dev/null 2>&1; then
-    if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then fail "a release (maybe a draft) called $TAG already exists"; fi
+    if EXISTING_REL=$(gh release view "$TAG" --repo "$REPO" --json isDraft 2>/dev/null); then
+      IS_DRAFT=$(EXISTING_REL="$EXISTING_REL" node -e 'process.stdout.write(JSON.parse(process.env.EXISTING_REL).isDraft ? "true" : "false")')
+      if [[ "$IS_DRAFT" == "true" ]]; then
+        fail "draft release $TAG already exists; delete it with: gh release delete $TAG --repo $REPO --yes"
+      else
+        fail "release $TAG is already published"
+      fi
+    fi
   elif $LOCAL_PUBLISH; then
     fail "gh isn't signed in (gh auth login)"
   else
@@ -97,31 +106,20 @@ TARGET=$(git rev-parse HEAD)
 BUILD_NUMBER=$(git rev-list --count HEAD)
 
 step "Testing"
-npm test
+VERIFY_ALLOW_MISSING_CARGO_AUDIT=$($DRY_RUN && echo 1 || echo 0) ./scripts/verify.sh
 npm run build
-if command -v cargo-audit >/dev/null; then
-  cargo audit --file src-tauri/Cargo.lock
-fi
 
 step "Building $VERSION ($BUILD_NUMBER) and zipping"
-VERSION="$VERSION" BUILD_NUMBER="$BUILD_NUMBER" ./scripts/build-app.sh
-codesign --verify --deep --strict build/on-c.app
-[[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/on-c.app/Contents/Info.plist)" == "$VERSION" ]] \
-  || fail "the built app doesn't say $VERSION"
-rm -f "$ZIP"
-ditto -c -k --sequesterRsrc --keepParent build/on-c.app "$ZIP"
-SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
+onc_package_macos_app "$VERSION" "$BUILD_NUMBER" "$ZIP"
+SHA="$ONC_PACKAGE_SHA"
 echo "$ZIP  $SHA"
 
 if [[ -f "$CASK" ]] && ($LOCAL_PUBLISH || $DRY_RUN); then
   step "Preparing the Homebrew cask"
   mkdir -p "$WORK/Casks"
   UPDATED="$WORK/Casks/on-c.rb"
-  sed -E -e "s/^  version \".*\"$/  version \"$VERSION\"/" -e "s/^  sha256 \".*\"$/  sha256 \"$SHA\"/" "$CASK" > "$UPDATED"
-  grep -qx "  version \"$VERSION\"" "$UPDATED" && grep -qx "  sha256 \"$SHA\"" "$UPDATED" \
-    || fail "couldn't set the version and sha256 in $CASK; has its format changed?"
+  onc_render_homebrew_cask "$CASK" "$UPDATED" "$VERSION" "$SHA"
   diff -u "$CASK" "$UPDATED" || true
-  brew style "$UPDATED"
   cp "$UPDATED" "$PREPARED_CASK"
 elif $DRY_RUN; then
   echo "(dry run) skipping local cask check (no cask at $CASK)"
@@ -135,104 +133,13 @@ elif [[ -f "docs/releases/$TAG.md" ]]; then
   CURATED_BODY_FILE="docs/releases/$TAG.md"
 fi
 
-append_release_footer() {
-  local target_file="$1"
-  if ! grep -q 'SHA-256 of ' "$target_file"; then
-    {
-      printf '\n'
-      printf '**Requirements:** Apple Silicon Mac, macOS 13 (Ventura) or later — or use the [live web app](https://mj0lken.github.io/on-c/) in any modern browser.\n\n'
-      printf '**Install or update:** Click the pulsing **↑** update icon in the **on/c** title bar to update in place, run `brew install --cask mj0lken/tap/on-c` (or `brew upgrade --cask on-c`), or unzip, drag **on-c.app** to Applications and open it. The app isn'\''t signed with a paid Apple Developer ID yet, so the first launch of a fresh download is blocked: click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**.\n\n'
-      printf 'SHA-256 of `%s`: `%s`\n' "$(basename "$ZIP")" "$SHA"
-    } >> "$target_file"
-  fi
-}
-
-if [[ -n "$CURATED_BODY_FILE" ]]; then
-  cp "$CURATED_BODY_FILE" "$WORK/notes.md" && mv "$WORK/notes.md" "$NOTES_PATH"
-  append_release_footer "$NOTES_PATH"
-else
-  changes() {
-    git log --no-merges --format='%s' "${PREVIOUS:+$PREVIOUS..}HEAD" \
-      -- src src-tauri index.html package.json \
-      | sed -nE "s/^$1(\([^)]*\))?: (.*)$/- \2/p"
-  }
-  FEAT=$(changes feat)
-  FIXED=$(changes fix)
-  PERF=$(changes perf)
-  SEC=$(changes security)
-  MAINT=$(git log --no-merges --format='%s' "${PREVIOUS:+$PREVIOUS..}HEAD" \
-    | sed -nE 's/^(chore|ci)(\([^)]*\))?: (.*)$/- \3/p')
-  {
-    WROTE_ANY=false
-    if [[ -n "$FEAT" ]]; then
-      printf '## UI & Features\n%s\n' "$FEAT"
-      WROTE_ANY=true
-    fi
-    if [[ -n "$FIXED" ]]; then
-      $WROTE_ANY && printf '\n'
-      printf '## Bug Fixes\n%s\n' "$FIXED"
-      WROTE_ANY=true
-    fi
-    if [[ -n "$PERF" ]]; then
-      $WROTE_ANY && printf '\n'
-      printf '## Performance Optimizations\n%s\n' "$PERF"
-      WROTE_ANY=true
-    fi
-    if [[ -n "$SEC" ]]; then
-      $WROTE_ANY && printf '\n'
-      printf '## Security Patches\n%s\n' "$SEC"
-      WROTE_ANY=true
-    fi
-    if ! $WROTE_ANY; then
-      if [[ -n "$MAINT" ]]; then
-        printf '## Maintenance\n%s\n' "$MAINT"
-      else
-        printf '## Maintenance\n- Maintenance and polish\n'
-      fi
-    fi
-  } > "$NOTES_PATH"
-  append_release_footer "$NOTES_PATH"
-fi
+onc_write_release_notes "$VERSION" "$TAG" "$ZIP" "$SHA" "$NOTES_PATH" "$CURATED_BODY_FILE" false
 cat "$NOTES_PATH"
 
 if $LOCAL_PUBLISH || ($DRY_RUN && [[ -f "$SIGNING_KEY" ]]); then
   step "Signing in-app updater bundle and writing latest.json"
-  rm -f "$TARBALL" "$TARBALL_SIG" "$MANIFEST"
-  COPYFILE_DISABLE=1 tar -czf "$TARBALL" -C build on-c.app
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
-    npx tauri signer sign \
-    -f "$SIGNING_KEY" \
-    --app-version "$VERSION" \
-    "$TARBALL" >/dev/null
-  [[ -s "$TARBALL_SIG" ]] || fail "failed to generate updater signature at $TARBALL_SIG"
-
-  PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  UPDATER_URL="https://github.com/$REPO/releases/download/$TAG/on-c.app.tar.gz"
-  MANIFEST_VERSION="$VERSION" \
-  MANIFEST_PUB_DATE="$PUB_DATE" \
-  MANIFEST_URL="$UPDATER_URL" \
-  MANIFEST_NOTES_FILE="$NOTES_PATH" \
-  MANIFEST_SIG_FILE="$TARBALL_SIG" \
-  MANIFEST_OUT="$MANIFEST" \
-  node -e '
-    const fs = require("node:fs");
-    const signature = fs.readFileSync(process.env.MANIFEST_SIG_FILE, "utf8").trim();
-    const notes = fs.readFileSync(process.env.MANIFEST_NOTES_FILE, "utf8").trim();
-    const entry = {
-      signature,
-      url: process.env.MANIFEST_URL,
-    };
-    const manifest = {
-      version: process.env.MANIFEST_VERSION,
-      notes,
-      pub_date: process.env.MANIFEST_PUB_DATE,
-      platforms: {
-        "darwin-aarch64": entry,
-        "darwin-aarch64-app": entry,
-      },
-    };
-    fs.writeFileSync(process.env.MANIFEST_OUT, JSON.stringify(manifest, null, 2) + "\n");
-  '
+  SIGNING_KEY_FILE="$SIGNING_KEY" \
+    onc_sign_updater_and_manifest "$VERSION" "$TAG" "$REPO" "$NOTES_PATH" "$TARBALL" "$TARBALL_SIG" "$MANIFEST"
   echo "$TARBALL ($(wc -c < "$TARBALL" | tr -d ' ') bytes) + $MANIFEST"
 fi
 
@@ -260,31 +167,17 @@ if ! $LOCAL_PUBLISH; then
 fi
 
 step "Publishing $TAG from ${TARGET:0:7} (local mode)"
-gh release create "$TAG" "$ZIP" "$TARBALL" "$MANIFEST" --repo "$REPO" --draft --target "$TARGET" \
-  --title "on/c $VERSION" --notes-file "$NOTES_PATH"
+onc_create_draft_release "$REPO" "$TAG" "$TARGET" "$VERSION" "$NOTES_PATH" "$ZIP" "$TARBALL" "$MANIFEST" false
 DONE="$DONE drafted"
 
 step "Checking the uploaded release assets"
-for REQUIRED_ASSET in "$(basename "$ZIP")" "$(basename "$TARBALL")" "$(basename "$MANIFEST")"; do
-  FOUND_URL=$(gh api "repos/$REPO/releases?per_page=20" \
-    --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | select(.name == \"$REQUIRED_ASSET\") | .url")
-  [[ -n "$FOUND_URL" ]] || fail "can't find uploaded asset $REQUIRED_ASSET on the draft release"
-done
-ASSET_URL=$(gh api "repos/$REPO/releases?per_page=20" \
-  --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | select(.name == \"$(basename "$ZIP")\") | .url")
-[[ -n "$ASSET_URL" ]] || fail "can't find the uploaded zip on the draft release"
-gh api -H "Accept: application/octet-stream" "$ASSET_URL" > "$WORK/uploaded.zip"
-[[ "$(shasum -a 256 "$WORK/uploaded.zip" | cut -d' ' -f1)" == "$SHA" ]] \
-  || fail "the uploaded zip doesn't match the local one"
+onc_verify_and_publish_release "$REPO" "$TAG" "$SHA" "$ZIP" "$TARBALL" "$MANIFEST" "$WORK"
 echo "matches $SHA"
-gh release edit "$TAG" --repo "$REPO" --draft=false --latest
 DONE="$DONE published"
 git fetch -q origin --tags
 
 step "Updating the Homebrew cask"
-cp "$UPDATED" "$CASK"
-git -C "$TAP_DIR" commit -q -m "on-c $VERSION" -- Casks/on-c.rb
-git -C "$TAP_DIR" push -q
+onc_commit_and_push_tap "$TAP_DIR" "$VERSION" "$SHA" false
 DONE="$DONE tap-pushed"
 
 step "Done"

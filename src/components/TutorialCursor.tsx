@@ -1,5 +1,6 @@
-import React, { RefObject, useCallback, useEffect, useRef, useState } from 'react';
-import { TourCursorState } from '../hooks/useLiveTutorial';
+import type React from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import type { TourCursorState } from '../hooks/useLiveTutorial';
 
 interface TutorialCursorProps {
   cursor: TourCursorState;
@@ -41,10 +42,12 @@ export const TutorialCursor: React.FC<TutorialCursorProps> = ({ cursor, scopeRef
 
   // Keep cursor promoted in `#top-layer` via `popover="manual"` so it paints above `/char` popover & `/help` dialog
   useEffect(() => {
-    const el = layerRef.current as (HTMLDivElement & {
-      showPopover?: () => void;
-      hidePopover?: () => void;
-    }) | null;
+    const el = layerRef.current as
+      | (HTMLDivElement & {
+          showPopover?: () => void;
+          hidePopover?: () => void;
+        })
+      | null;
     if (!el || typeof el.showPopover !== 'function') return;
 
     if (cursor.visible) {
@@ -122,12 +125,7 @@ export const TutorialCursor: React.FC<TutorialCursorProps> = ({ cursor, scopeRef
   const isShown = cursor.visible && coords !== null;
 
   return (
-    <div
-      ref={layerRef}
-      className="tour-cursor-layer"
-      aria-hidden="true"
-      {...({ popover: 'manual' } as React.HTMLAttributes<HTMLDivElement>)}
-    >
+    <div ref={layerRef} className="tour-cursor-layer" aria-hidden="true" popover="manual">
       <div
         className={[
           'tour-cursor-pointer',
@@ -146,13 +144,7 @@ export const TutorialCursor: React.FC<TutorialCursorProps> = ({ cursor, scopeRef
         }
       >
         <span key={cursor.clickSeq} className="tour-cursor-ripple" />
-        <svg
-          className="tour-cursor-svg"
-          width="22"
-          height="26"
-          viewBox="0 0 22 26"
-          fill="none"
-        >
+        <svg className="tour-cursor-svg" width="22" height="26" viewBox="0 0 22 26" fill="none">
           <path
             d="M2.2 1.8L18.4 14.2L11.2 15.1L14.8 22.8L11.7 24.2L8.1 16.5L2.6 21.1L2.2 1.8Z"
             fill="#16171a"

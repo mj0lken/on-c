@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { CalculatorTab } from '../types';
+import type { CalculatorTab } from '../types';
 import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade';
+import { ensureInterestForPolyfill } from '../utils/interestFor';
 
 interface TabBarProps {
   tabs: CalculatorTab[];
@@ -43,13 +44,19 @@ const TabBarInner: React.FC<TabBarProps> = ({
   const tabsLayoutKey = `${activeTabId}:${tabs.map((t) => `${t.id}:${t.title}`).join('|')}`;
   useHorizontalScrollFade(tablistRef, true, tabsLayoutKey);
 
+  const hasNativeFocusGroup =
+    typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
+
   useEffect(() => {
-    if (updateAvailableVersion && !isInstallingUpdate && typeof window !== 'undefined') {
+    if (isTauri && updateAvailableVersion && !isInstallingUpdate && typeof window !== 'undefined') {
       const wireFn = (window as unknown as { __wireInterestHints?: () => void })
         .__wireInterestHints;
       wireFn?.();
+      void ensureInterestForPolyfill().then(() => {
+        wireFn?.();
+      });
     }
-  }, [updateAvailableVersion, isInstallingUpdate]);
+  }, [isTauri, updateAvailableVersion, isInstallingUpdate]);
 
   const updateTipCoords = (btn: HTMLButtonElement) => {
     const popoverEl = document.getElementById(updateTipId);
@@ -108,28 +115,28 @@ const TabBarInner: React.FC<TabBarProps> = ({
     tab: CalculatorTab,
     canCloseThisTab: boolean
   ) => {
-    if (e.key === 'ArrowRight') {
+    if (!hasNativeFocusGroup && e.key === 'ArrowRight') {
       const next = tabs[(index + 1) % tabs.length];
       if (next) {
         e.preventDefault();
         onSelectTab(next.id);
         tabRefs.current.get(next.id)?.focus();
       }
-    } else if (e.key === 'ArrowLeft') {
+    } else if (!hasNativeFocusGroup && e.key === 'ArrowLeft') {
       const prev = tabs[(index - 1 + tabs.length) % tabs.length];
       if (prev) {
         e.preventDefault();
         onSelectTab(prev.id);
         tabRefs.current.get(prev.id)?.focus();
       }
-    } else if (e.key === 'Home') {
+    } else if (!hasNativeFocusGroup && e.key === 'Home') {
       const first = tabs[0];
       if (first) {
         e.preventDefault();
         onSelectTab(first.id);
         tabRefs.current.get(first.id)?.focus();
       }
-    } else if (e.key === 'End') {
+    } else if (!hasNativeFocusGroup && e.key === 'End') {
       const last = tabs[tabs.length - 1];
       if (last) {
         e.preventDefault();
@@ -251,8 +258,9 @@ const TabBarInner: React.FC<TabBarProps> = ({
                 </button>
                 <div
                   id={updateTipId}
-                  className="update-hint-popover"
-                  {...({ popover: 'hint' } as React.HTMLAttributes<HTMLDivElement>)}
+                  className="calc-popover update-hint-popover"
+                  data-calc-surface=""
+                  popover="hint"
                 >
                   v{updateAvailableVersion} available — review in Settings
                 </div>
@@ -302,7 +310,7 @@ const TabBarInner: React.FC<TabBarProps> = ({
       <div className="tabs-strip">
         <div
           ref={tablistRef}
-          className="tablist-scroller"
+          className="tablist-scroller scroll-fade-x"
           role="tablist"
           aria-label="Calculator sheets"
           {...({ focusgroup: 'tablist nomemory' } as React.HTMLAttributes<HTMLDivElement>)}
@@ -327,7 +335,7 @@ const TabBarInner: React.FC<TabBarProps> = ({
                   role="tab"
                   id={`tab-${tab.id}`}
                   aria-controls={`tabpanel-${tab.id}`}
-                  tabIndex={isSelected ? 0 : -1}
+                  tabIndex={hasNativeFocusGroup ? undefined : isSelected ? 0 : -1}
                   className="tab-btn"
                   aria-selected={isSelected}
                   {...(isSelected
@@ -385,9 +393,7 @@ const TabBarInner: React.FC<TabBarProps> = ({
               type="text"
               className="tab-rename-input"
               value={draftTitle}
-              placeholder={
-                tabs.find((t) => t.id === editingTabId)?.shortCode ?? 'Auto title'
-              }
+              placeholder={tabs.find((t) => t.id === editingTabId)?.shortCode ?? 'Auto title'}
               aria-label="Rename sheet tab"
               maxLength={32}
               onChange={(e) => setDraftTitle(e.target.value)}

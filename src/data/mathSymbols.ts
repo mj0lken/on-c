@@ -7,7 +7,6 @@ export interface MathSymbolItem {
   keywords: string[];
 }
 
-
 /**
  * Hard-to-type mathematical characters, operators, constants, units, and currencies.
  * Searchable via the /char picker; currencies (keyword `currency`) are grouped under a divider.

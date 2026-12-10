@@ -43,13 +43,7 @@ export interface SheetRow {
   autoVar?: string;
 }
 
-export type RowKind =
-  | 'empty'
-  | 'separator'
-  | 'heading'
-  | 'comment'
-  | 'command'
-  | 'expression';
+export type RowKind = 'empty' | 'separator' | 'heading' | 'comment' | 'command' | 'expression';
 
 export interface HighlightSpan {
   type:

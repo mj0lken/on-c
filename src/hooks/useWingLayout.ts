@@ -1,4 +1,4 @@
-import { RefObject, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
 
 const CHAR_WING_WIDTH = 240;
 const UNITS_WING_WIDTH = 268;
@@ -50,10 +50,8 @@ function computeWebWingPlacement(
     cPlace = 'wing';
     uPlace = 'wing';
   } else if (wantChar && wantUnits) {
-    const charFitsAlone =
-      cardWidth + LEFT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
-    const unitsFitsAlone =
-      cardWidth + RIGHT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
+    const charFitsAlone = cardWidth + LEFT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
+    const unitsFitsAlone = cardWidth + RIGHT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
     if (activeTrayPanel === 'char' && charFitsAlone) {
       cPlace = 'wing';
       uPlace = 'tray';
@@ -74,8 +72,7 @@ function computeWebWingPlacement(
   const unshiftedLeft = (viewportWidth - cardWidth) / 2;
   const minShift = VIEWPORT_EDGE_MARGIN + effL - unshiftedLeft;
   const maxShift = unshiftedLeft - VIEWPORT_EDGE_MARGIN - effR;
-  const shiftX =
-    minShift <= maxShift ? Math.round(Math.min(Math.max(0, minShift), maxShift)) : 0;
+  const shiftX = minShift <= maxShift ? Math.round(Math.min(Math.max(0, minShift), maxShift)) : 0;
 
   return { charPlacement: cPlace, unitsPlacement: uPlace, shiftX };
 }
@@ -173,9 +170,7 @@ export function useWingLayout({
   useLayoutEffect(() => {
     if (isTauri) return;
 
-    const shiftTarget = embeddedInSite
-      ? stageRef.current?.parentElement
-      : clusterRef.current;
+    const shiftTarget = embeddedInSite ? stageRef.current?.parentElement : clusterRef.current;
 
     const writeShiftX = (shiftX: number) => {
       if (!shiftTarget) return;
@@ -256,8 +251,7 @@ export function useWingLayout({
 
   if (isTauri) {
     const isSyncingTauri =
-      reqTauriLeft !== tauriWingState.appliedLeft ||
-      reqTauriRight !== tauriWingState.appliedRight;
+      reqTauriLeft !== tauriWingState.appliedLeft || reqTauriRight !== tauriWingState.appliedRight;
     const holdTauriMount = tauriWingState.fits || isSyncingTauri;
     if (holdTauriMount) {
       return {

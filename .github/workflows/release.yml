@@ -20,11 +20,10 @@ on:
           - macos-26
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref_name }}-${{ inputs.version || 'tag' }}
+  group: release-${{ (github.event_name == 'workflow_dispatch' && ((startsWith(inputs.version, 'v') && inputs.version) || format('v{0}', inputs.version))) || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -87,6 +86,9 @@ jobs:
     if: needs.preflight.outputs.skip != 'true'
     runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: write
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
       TAG: ${{ needs.preflight.outputs.tag }}
@@ -117,7 +119,7 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-darwin
-          components: clippy
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -126,42 +128,35 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck, unit tests & Rust lints
-        run: |
-          npm run typecheck
-          npm test
-          cargo test --manifest-path src-tauri/Cargo.toml
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Cache Playwright WebKit browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
 
-      - name: Audit Rust dependencies (cargo audit)
+      - name: Run full verification suite
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_ENV_HINTS: 1
         run: |
+          if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
+            npx playwright install webkit
+          fi
           command -v cargo-audit >/dev/null || brew install cargo-audit
-          cargo audit --file src-tauri/Cargo.lock
+          ./scripts/verify.sh
 
       - name: Build macOS .app, verify bundle & create arm64 zip
         id: package
         run: |
           set -euo pipefail
+          source ./scripts/release-lib.sh
           BUILD_NUMBER=$(git rev-list --count HEAD)
-          VERSION="$VERSION" BUILD_NUMBER="$BUILD_NUMBER" ./scripts/build-app.sh
-          codesign --verify --deep --strict build/on-c.app
-
-          PLIST_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/on-c.app/Contents/Info.plist)
-          if [[ "$PLIST_VER" != "$VERSION" ]]; then
-            echo "::error::Expected CFBundleShortVersionString=$VERSION, got $PLIST_VER"
-            exit 1
-          fi
-
           ZIP="build/on-c-$VERSION-arm64.zip"
-          rm -f "$ZIP"
-          ditto -c -k --sequesterRsrc --keepParent build/on-c.app "$ZIP"
-          SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
+          onc_package_macos_app "$VERSION" "$BUILD_NUMBER" "$ZIP"
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "sha=$ONC_PACKAGE_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Generate release notes
         env:
@@ -169,73 +164,9 @@ jobs:
           ZIP: ${{ steps.package.outputs.zip }}
         run: |
           set -euo pipefail
+          source ./scripts/release-lib.sh
           NOTES_PATH="build/release-notes-$VERSION.md"
-          PREVIOUS=$(git tag --merged HEAD --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)
-
-          CURATED_BODY=""
-          if [[ -f "docs/releases/$TAG.md" ]]; then
-            CURATED_BODY=$(cat "docs/releases/$TAG.md")
-          else
-            TAG_BODY=$(git for-each-ref "refs/tags/$TAG" --format='%(contents:body)' | sed -e '/./,$!d')
-            if [[ -n "$TAG_BODY" ]]; then
-              CURATED_BODY="$TAG_BODY"
-            fi
-          fi
-
-          if [[ -n "$CURATED_BODY" ]]; then
-            printf '%s\n' "$CURATED_BODY" > "$NOTES_PATH"
-          else
-            changes() {
-              git log --no-merges --format='%s' "${PREVIOUS:+$PREVIOUS..}HEAD" \
-                -- src src-tauri index.html package.json \
-                | sed -nE "s/^$1(\([^)]*\))?: (.*)$/- \2/p"
-            }
-            FEAT=$(changes feat)
-            FIXED=$(changes fix)
-            PERF=$(changes perf)
-            SEC=$(changes security)
-            MAINT=$(git log --no-merges --format='%s' "${PREVIOUS:+$PREVIOUS..}HEAD" \
-              | sed -nE 's/^(chore|ci)(\([^)]*\))?: (.*)$/- \3/p')
-
-            {
-              WROTE_ANY=false
-              if [[ -n "$FEAT" ]]; then
-                printf '## UI & Features\n%s\n' "$FEAT"
-                WROTE_ANY=true
-              fi
-              if [[ -n "$FIXED" ]]; then
-                $WROTE_ANY && printf '\n'
-                printf '## Bug Fixes\n%s\n' "$FIXED"
-                WROTE_ANY=true
-              fi
-              if [[ -n "$PERF" ]]; then
-                $WROTE_ANY && printf '\n'
-                printf '## Performance Optimizations\n%s\n' "$PERF"
-                WROTE_ANY=true
-              fi
-              if [[ -n "$SEC" ]]; then
-                $WROTE_ANY && printf '\n'
-                printf '## Security Patches\n%s\n' "$SEC"
-                WROTE_ANY=true
-              fi
-              if ! $WROTE_ANY; then
-                if [[ -n "$MAINT" ]]; then
-                  printf '## Maintenance\n%s\n' "$MAINT"
-                else
-                  printf '## Maintenance\n- Maintenance and polish\n'
-                fi
-              fi
-            } > "$NOTES_PATH"
-          fi
-
-          if ! grep -q 'SHA-256 of ' "$NOTES_PATH"; then
-            {
-              printf '\n'
-              printf '**Requirements:** Apple Silicon Mac, macOS 13 (Ventura) or later — or use the [live web app](https://mj0lken.github.io/on-c/) in any modern browser.\n\n'
-              printf '**Install or update:** Click the pulsing **↑** update icon in the **on/c** title bar to update in place, run `brew install --cask mj0lken/tap/on-c` (or `brew upgrade --cask on-c`), or unzip, drag **on-c.app** to Applications and open it. The app isn'\''t signed with a paid Apple Developer ID yet, so the first launch of a fresh download is blocked: click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**.\n\n'
-              printf 'SHA-256 of `%s`: `%s`\n' "$(basename "$ZIP")" "$SHA"
-            } >> "$NOTES_PATH"
-          fi
+          onc_write_release_notes "$VERSION" "$TAG" "$ZIP" "$SHA" "$NOTES_PATH" "" true
 
       - name: Sign updater bundle & write latest.json
         env:
@@ -243,44 +174,15 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          TARBALL="build/on-c.app.tar.gz"
-          TARBALL_SIG="build/on-c.app.tar.gz.sig"
-          MANIFEST="build/latest.json"
-          NOTES_PATH="build/release-notes-$VERSION.md"
-
-          rm -f "$TARBALL" "$TARBALL_SIG" "$MANIFEST"
-          COPYFILE_DISABLE=1 tar -czf "$TARBALL" -C build on-c.app
-          TAURI_SIGNING_PRIVATE_KEY="$(printf '%s' "$SIGNING_KEY_CONTENT" | tr -d '\r\n')" \
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
-            npx tauri signer sign \
-            --app-version "$VERSION" \
-            "$TARBALL" >/dev/null
-          test -s "$TARBALL_SIG"
-
-          PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          UPDATER_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/on-c.app.tar.gz"
-          MANIFEST_VERSION="$VERSION" \
-          MANIFEST_PUB_DATE="$PUB_DATE" \
-          MANIFEST_URL="$UPDATER_URL" \
-          MANIFEST_NOTES_FILE="$NOTES_PATH" \
-          MANIFEST_SIG_FILE="$TARBALL_SIG" \
-          MANIFEST_OUT="$MANIFEST" \
-          node -e '
-            const fs = require("node:fs");
-            const signature = fs.readFileSync(process.env.MANIFEST_SIG_FILE, "utf8").trim();
-            const notes = fs.readFileSync(process.env.MANIFEST_NOTES_FILE, "utf8").trim();
-            const entry = { signature, url: process.env.MANIFEST_URL };
-            const manifest = {
-              version: process.env.MANIFEST_VERSION,
-              notes,
-              pub_date: process.env.MANIFEST_PUB_DATE,
-              platforms: {
-                "darwin-aarch64": entry,
-                "darwin-aarch64-app": entry,
-              },
-            };
-            fs.writeFileSync(process.env.MANIFEST_OUT, JSON.stringify(manifest, null, 2) + "\n");
-          '
+          source ./scripts/release-lib.sh
+          onc_sign_updater_and_manifest \
+            "$VERSION" \
+            "$TAG" \
+            "$GITHUB_REPOSITORY" \
+            "build/release-notes-$VERSION.md" \
+            "build/on-c.app.tar.gz" \
+            "build/on-c.app.tar.gz.sig" \
+            "build/latest.json"
 
       - name: Publish GitHub Release & verify uploaded assets
         env:
@@ -289,37 +191,14 @@ jobs:
           ZIP: ${{ steps.package.outputs.zip }}
         run: |
           set -euo pipefail
+          source ./scripts/release-lib.sh
           TARGET_COMMIT=$(git rev-parse HEAD)
           TARBALL="build/on-c.app.tar.gz"
           MANIFEST="build/latest.json"
           NOTES_PATH="build/release-notes-$VERSION.md"
-
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
-          fi
-
-          gh release create "$TAG" "$ZIP" "$TARBALL" "$MANIFEST" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --target "$TARGET_COMMIT" \
-            --title "on/c $VERSION" \
-            --notes-file "$NOTES_PATH"
-
-          for REQUIRED_ASSET in "$(basename "$ZIP")" "$(basename "$TARBALL")" "$(basename "$MANIFEST")"; do
-            FOUND_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" \
-              --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | select(.name == \"$REQUIRED_ASSET\") | .url")
-            [[ -n "$FOUND_URL" ]] || { echo "::error::Missing uploaded asset $REQUIRED_ASSET"; exit 1; }
-          done
-
-          ASSET_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" \
-            --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | select(.name == \"$(basename "$ZIP")\") | .url")
-          gh api -H "Accept: application/octet-stream" "$ASSET_URL" > "$RUNNER_TEMP/uploaded.zip"
-          UPLOADED_SHA=$(shasum -a 256 "$RUNNER_TEMP/uploaded.zip" | cut -d' ' -f1)
-          rm -f "$RUNNER_TEMP/uploaded.zip"
-          [[ "$UPLOADED_SHA" == "$SHA" ]] || { echo "::error::Uploaded zip SHA mismatch ($UPLOADED_SHA != $SHA)"; exit 1; }
-
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-          gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" || true
+          onc_create_draft_release "$GITHUB_REPOSITORY" "$TAG" "$TARGET_COMMIT" "$VERSION" "$NOTES_PATH" "$ZIP" "$TARBALL" "$MANIFEST" true
+          onc_verify_and_publish_release "$GITHUB_REPOSITORY" "$TAG" "$SHA" "$ZIP" "$TARBALL" "$MANIFEST" "$RUNNER_TEMP"
+          gh workflow run pages.yml --repo "$GITHUB_REPOSITORY"
 
       - name: Check HOMEBREW_TAP_TOKEN availability
         id: check_tap_token
@@ -347,24 +226,5 @@ jobs:
           SHA: ${{ steps.package.outputs.sha }}
         run: |
           set -euo pipefail
-          cd homebrew-tap
-          CASK_FILE="Casks/on-c.rb"
-          sed -i '' -E \
-            -e "s/^  version \".*\"$/  version \"$VERSION\"/" \
-            -e "s/^  sha256 \".*\"$/  sha256 \"$SHA\"/" \
-            "$CASK_FILE"
-
-          grep -qx "  version \"$VERSION\"" "$CASK_FILE"
-          grep -qx "  sha256 \"$SHA\"" "$CASK_FILE"
-          brew style "$CASK_FILE"
-
-          if git diff --quiet -- "$CASK_FILE"; then
-            echo "Cask already at $VERSION ($SHA); nothing to commit."
-            exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$CASK_FILE"
-          git commit -m "on-c $VERSION"
-          git push
+          source ./scripts/release-lib.sh
+          onc_commit_and_push_tap homebrew-tap "$VERSION" "$SHA" true

@@ -19,11 +19,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "lint": "biome lint .",
+    "format:check": "biome format .",
+    "format": "biome format --write .",
+    "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "test": "vitest run --dir src",
+    "audit:npm": "npm audit --omit=dev --audit-level=high",
     "audit:rust": "cargo audit --file src-tauri/Cargo.lock",
+    "verify": "./scripts/verify.sh",
     "tauri": "tauri",
     "tauri:dev": "CARGO_TARGET_DIR=/tmp/onc-tauri-target tauri dev",
     "tauri:build": "CARGO_TARGET_DIR=/tmp/onc-tauri-target tauri build",
@@ -31,7 +36,6 @@
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@microsoft/focusgroup-polyfill": "^1.6.0",
     "@oddbird/popover-polyfill": "^0.7.3",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-process": "^2.4.0",
@@ -41,8 +45,10 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

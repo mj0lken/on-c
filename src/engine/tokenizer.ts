@@ -1,97 +1,35 @@
-import { HighlightSpan } from '../types';
-import { resolveCurrency, SYMBOL_TO_CURRENCY } from './currencies';
+import type { HighlightSpan } from '../types';
+import { resolveCurrency } from './currencies';
+import {
+  AGGREGATE_FUNCTIONS,
+  ASCII_CONSTANTS,
+  BASE_KEYWORDS,
+  CALLABLE_FUNCTIONS,
+  DATE_KEYWORDS,
+  GREEK_CONSTANTS,
+  matchCurrencySymbol,
+  matchSticky,
+  OPERATOR_KEYWORDS,
+  PREPOSITION_KEYWORDS,
+  RE_AREA_SUPER_STICKY,
+  RE_NUM_STICKY,
+  RE_WORD_STICKY,
+  RE_WS_STICKY,
+} from './lexicon';
 import { resolveUnit } from './units';
 
-export const FUNCTION_NAMES = new Set([
-  'sin',
-  'cos',
-  'tan',
-  'asin',
-  'acos',
-  'atan',
-  'arcsin',
-  'arccos',
-  'arctan',
-  'atan2',
-  'sinh',
-  'cosh',
-  'tanh',
-  'sqrt',
-  'cbrt',
-  'root',
-  'abs',
-  'sign',
-  'exp',
-  'pow',
-  'ln',
-  'log',
-  'log10',
-  'log2',
-  'round',
-  'floor',
-  'ceil',
-  'trunc',
-  'fact',
-  'gcd',
-  'lcm',
-  'ncr',
-  'choose',
-  'npr',
-  'min',
-  'max',
-  'clamp',
-  'sum',
-  'total',
-  'avg',
-  'average',
-  'mean',
-]);
+export const FUNCTION_NAMES = new Set([...CALLABLE_FUNCTIONS, ...AGGREGATE_FUNCTIONS]);
 
 export const KEYWORD_WORDS = new Set([
-  'in',
-  'to',
-  'as',
-  'of',
-  'off',
-  'on',
-  'plus',
-  'and',
-  'with',
-  'minus',
-  'subtract',
-  'without',
-  'times',
-  'mul',
-  'over',
-  'mod',
-  'modulo',
-  'xor',
-  'hex',
-  'bin',
-  'binary',
-  'oct',
-  'octal',
-  'dec',
-  'decimal',
-  'today',
-  'now',
-  'tomorrow',
-  'yesterday',
+  ...PREPOSITION_KEYWORDS,
+  ...OPERATOR_KEYWORDS,
+  ...BASE_KEYWORDS,
+  ...DATE_KEYWORDS,
 ]);
 
-export const CONSTANTS_SET = new Set(['pi', 'e', 'tau', 'phi']);
-
-const MULTI_CHAR_CURRENCY_SYMBOLS = Object.keys(SYMBOL_TO_CURRENCY)
-  .filter((s) => s.length > 1)
-  .sort((a, b) => b.length - a.length);
-
-const MULTI_CHAR_CURRENCY_FIRST_CHARS = new Set(MULTI_CHAR_CURRENCY_SYMBOLS.map((s) => s[0]));
+export const CONSTANTS_SET = new Set(ASCII_CONSTANTS);
 
 const MULTI_CHAR_OP_FIRST_CHARS = new Set(['<', '>', '*']);
-
-const SINGLE_CHAR_CURRENCY_SYMBOLS = new Set(
-  Object.keys(SYMBOL_TO_CURRENCY).filter((s) => s.length === 1)
-);
 
 export function isSeparatorLine(raw: string): boolean {
   return /^\s*-{3,}\s*$/.test(raw);
@@ -109,24 +47,26 @@ export function isCharCommand(raw: string): boolean {
   return /^\s*\/char\s*$/i.test(raw);
 }
 
-const HIGHLIGHT_CACHE = new Map<string, HighlightSpan[]>();
-const MAX_HIGHLIGHT_CACHE = 512;
+interface HighlightVarDep {
+  word: string;
+  lower: string;
+  matched: boolean;
+}
 
-const RE_WS_STICKY = /\s+/y;
+interface HighlightCacheVariant {
+  spans: HighlightSpan[];
+  deps: HighlightVarDep[];
+}
+
+const HIGHLIGHT_CACHE = new Map<string, HighlightCacheVariant[]>();
+const MAX_HIGHLIGHT_CACHE = 4096;
+const MAX_HIGHLIGHT_VARIANTS_PER_LINE = 8;
+
 const RE_BASE_STICKY = /(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+)/iy;
-const RE_NUM_STICKY =
-  /(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:_\d+)*(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/iy;
 const RE_MULTI_WORD_UNIT_STICKY =
   /(?:fl\s+oz|fluid\s+ounces?|nautical\s+miles?|metric\s+tons?|sq\s+(?:cm|m|km|in|ft)|square\s+(?:centimet(?:er|re)s?|kilomet(?:er|re)s?|met(?:er|re)s?|inch(?:es)?|feet|foot)|met(?:er|re)s?\s+per\s+second|kilomet(?:er|re)s?\s+per\s+hour|miles?\s+per\s+hour)\b/iy;
 const RE_SPEED_STICKY = /(?:km\/h|m\/s)\b/iy;
-const RE_AREA_SUPER_STICKY = /(?:mm|cm|m|km|in|ft)²/iy;
-const RE_WORD_STICKY = /[A-Za-z_\u03C0\u03C4\u03C6][A-Za-z0-9_]*/y;
 const RE_ASSIGN_EQ_STICKY = /\s*=(?!=)/y;
-
-function matchSticky(re: RegExp, str: string, index: number): RegExpExecArray | null {
-  re.lastIndex = index;
-  return re.exec(str);
-}
 
 /**
  * Produces a lossless array of HighlightSpans whose concatenated text equals `line` exactly.
@@ -135,50 +75,75 @@ export function highlightLine(
   line: string,
   knownVariables: Set<string>,
   defaultCurrency = 'USD',
-  knownVarsKey?: string
+  _knownVarsKey?: string
 ): HighlightSpan[] {
   if (line.length === 0) return [];
 
-  let varsSig = knownVarsKey;
-  if (varsSig === undefined) {
-    if (knownVariables.size === 0) {
-      varsSig = '';
-    } else {
-      let acc = '';
-      for (const v of knownVariables) {
-        acc = acc ? `${acc},${v}` : v;
+  const isKnownVar = (word: string, lower: string): boolean =>
+    knownVariables.has(lower) || (word !== lower && knownVariables.has(word));
+
+  const cacheKey = `${defaultCurrency}\0${line}`;
+  const bucket = HIGHLIGHT_CACHE.get(cacheKey);
+  if (bucket) {
+    for (let vIdx = 0; vIdx < bucket.length; vIdx++) {
+      const variant = bucket[vIdx];
+      let allMatch = true;
+      for (let dIdx = 0; dIdx < variant.deps.length; dIdx++) {
+        const dep = variant.deps[dIdx];
+        if (isKnownVar(dep.word, dep.lower) !== dep.matched) {
+          allMatch = false;
+          break;
+        }
       }
-      varsSig = acc;
+      if (allMatch) {
+        HIGHLIGHT_CACHE.delete(cacheKey);
+        HIGHLIGHT_CACHE.set(cacheKey, bucket);
+        if (vIdx > 0) {
+          bucket.splice(vIdx, 1);
+          bucket.unshift(variant);
+        }
+        return variant.spans;
+      }
     }
   }
-  const cacheKey = `${defaultCurrency}\0${varsSig}\0${line}`;
-  const cached = HIGHLIGHT_CACHE.get(cacheKey);
-  if (cached) return cached;
 
-  const storeCache = (result: HighlightSpan[]): HighlightSpan[] => {
-    if (HIGHLIGHT_CACHE.size >= MAX_HIGHLIGHT_CACHE) {
-      const oldestKey = HIGHLIGHT_CACHE.keys().next().value;
-      if (oldestKey !== undefined) HIGHLIGHT_CACHE.delete(oldestKey);
+  const storeCache = (result: HighlightSpan[], deps: HighlightVarDep[]): HighlightSpan[] => {
+    const entry: HighlightCacheVariant = { spans: result, deps };
+    if (bucket) {
+      HIGHLIGHT_CACHE.delete(cacheKey);
+      HIGHLIGHT_CACHE.set(cacheKey, bucket);
+      bucket.unshift(entry);
+      if (bucket.length > MAX_HIGHLIGHT_VARIANTS_PER_LINE) {
+        bucket.pop();
+      }
+    } else {
+      if (HIGHLIGHT_CACHE.size >= MAX_HIGHLIGHT_CACHE) {
+        const oldestKey = HIGHLIGHT_CACHE.keys().next().value;
+        if (oldestKey !== undefined) HIGHLIGHT_CACHE.delete(oldestKey);
+      }
+      HIGHLIGHT_CACHE.set(cacheKey, [entry]);
     }
-    HIGHLIGHT_CACHE.set(cacheKey, result);
     return result;
   };
 
   if (isSeparatorLine(line)) {
-    return storeCache([{ type: 'separator', text: line }]);
+    return storeCache([{ type: 'separator', text: line }], []);
   }
 
   if (isHelpCommand(line) || isUnitsCommand(line) || isCharCommand(line)) {
-    return storeCache([{ type: 'command', text: line }]);
+    return storeCache([{ type: 'command', text: line }], []);
   }
 
   if (/^\s*#/.test(line)) {
-    return storeCache([{ type: 'heading', text: line }]);
+    return storeCache([{ type: 'heading', text: line }], []);
   }
 
   if (/^\s*\/\//.test(line)) {
-    return storeCache([{ type: 'comment', text: line }]);
+    return storeCache([{ type: 'comment', text: line }], []);
   }
+
+  const deps: HighlightVarDep[] = [];
+  const seenDepWords = new Set<string>();
 
   const spans: HighlightSpan[] = [];
   const pushSpan = (type: HighlightSpan['type'], text: string, category?: string) => {
@@ -217,26 +182,11 @@ export function highlightLine(
       continue;
     }
 
-    // Multi-char currency symbols (CA$, HK$, CN¥, etc.)
-    if (MULTI_CHAR_CURRENCY_FIRST_CHARS.has(ch)) {
-      let matchedCurrSym = '';
-      for (const sym of MULTI_CHAR_CURRENCY_SYMBOLS) {
-        if (codePart.startsWith(sym, i)) {
-          matchedCurrSym = sym;
-          break;
-        }
-      }
-      if (matchedCurrSym) {
-        pushSpan('currency', matchedCurrSym);
-        i += matchedCurrSym.length;
-        continue;
-      }
-    }
-
-    // Single-char currency symbols ($, €, £, ¥, ₿, etc.)
-    if (SINGLE_CHAR_CURRENCY_SYMBOLS.has(ch)) {
-      pushSpan('currency', ch);
-      i += 1;
+    // Currency symbols (CA$, HK$, CN¥, $, €, £, ¥, ₿, etc.)
+    const matchedCurrSym = matchCurrencySymbol(codePart, i);
+    if (matchedCurrSym) {
+      pushSpan('currency', matchedCurrSym);
+      i += matchedCurrSym.length;
       continue;
     }
 
@@ -348,20 +298,29 @@ export function highlightLine(
         pushSpan('variable', word);
       } else if (lower === 'ans' || lower === 'prev') {
         pushSpan('ans', word);
-      } else if (/^ans\d+$/i.test(word) || knownVariables.has(word) || knownVariables.has(lower)) {
+      } else if (/^ans\d+$/i.test(word)) {
         pushSpan('variable', word);
-      } else if (FUNCTION_NAMES.has(lower)) {
-        pushSpan('function', word);
-      } else if (CONSTANTS_SET.has(lower) || word === 'π' || word === 'τ' || word === 'φ') {
-        pushSpan('number', word);
-      } else if (resolveCurrency(word, defaultCurrency)) {
-        pushSpan('currency', word);
-      } else if (KEYWORD_WORDS.has(lower)) {
-        pushSpan('keyword', word);
-      } else if (resolveUnit(word)) {
-        pushUnit(word);
       } else {
-        pushSpan('text', word);
+        const matched = isKnownVar(word, lower);
+        if (!seenDepWords.has(word)) {
+          seenDepWords.add(word);
+          deps.push({ word, lower, matched });
+        }
+        if (matched) {
+          pushSpan('variable', word);
+        } else if (FUNCTION_NAMES.has(lower)) {
+          pushSpan('function', word);
+        } else if (CONSTANTS_SET.has(lower) || GREEK_CONSTANTS.has(word)) {
+          pushSpan('number', word);
+        } else if (resolveCurrency(word, defaultCurrency)) {
+          pushSpan('currency', word);
+        } else if (KEYWORD_WORDS.has(lower)) {
+          pushSpan('keyword', word);
+        } else if (resolveUnit(word)) {
+          pushUnit(word);
+        } else {
+          pushSpan('text', word);
+        }
       }
       i += word.length;
       continue;
@@ -382,5 +341,5 @@ export function highlightLine(
     pushSpan('comment', commentPart);
   }
 
-  return storeCache(spans);
+  return storeCache(spans, deps);
 }

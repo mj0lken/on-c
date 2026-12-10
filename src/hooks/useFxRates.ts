@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ExchangeRatesState,
+  type ExchangeRatesState,
   fetchLiveExchangeRates,
   getInitialRates,
   isAutoSyncDue,
@@ -26,9 +26,7 @@ export interface FxRatesHookState {
 }
 
 export function useFxRates({ persistSession, onNotify }: UseFxRatesOptions): FxRatesHookState {
-  const [fxState, setFxState] = useState<ExchangeRatesState>(() =>
-    getInitialRates(persistSession)
-  );
+  const [fxState, setFxState] = useState<ExchangeRatesState>(() => getInitialRates(persistSession));
   const [isRefreshingFx, setIsRefreshingFx] = useState(false);
   const [fxSyncResult, setFxSyncResult] = useState<UpdateCheckResult>('idle');
   const [fxCheckedAt, setFxCheckedAt] = useState<number | null>(() => {

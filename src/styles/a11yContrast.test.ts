@@ -19,7 +19,7 @@ function hexToRgb(hex: string): [number, number, number] {
 function relativeLuminance(hex: string): number {
   const [r, g, b] = hexToRgb(hex).map((v) => {
     const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
@@ -32,7 +32,10 @@ function contrastRatio(fgHex: string, bgHex: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-function extractSuffixedHexTokens(block: string, suffix: '-light' | '-dark'): Record<string, string> {
+function extractSuffixedHexTokens(
+  block: string,
+  suffix: '-light' | '-dark'
+): Record<string, string> {
   const tokens: Record<string, string> = {};
   const re = new RegExp(`(--[a-z0-9-]+${suffix})\\s*:\\s*(#[0-9a-fA-F]{3,6})\\b`, 'g');
   let m: RegExpExecArray | null;
@@ -42,9 +45,12 @@ function extractSuffixedHexTokens(block: string, suffix: '-light' | '-dark'): Re
   return tokens;
 }
 
-function extractLightDarkPairs(cssSlice: string): Array<{ name: string; light: string; dark: string }> {
+function extractLightDarkPairs(
+  cssSlice: string
+): Array<{ name: string; light: string; dark: string }> {
   const pairs: Array<{ name: string; light: string; dark: string }> = [];
-  const re = /(--[a-z0-9-]+)\s*:\s*light-dark\(\s*(#[0-9a-fA-F]{3,6})\s*,\s*(#[0-9a-fA-F]{3,6})\s*\)/g;
+  const re =
+    /(--[a-z0-9-]+)\s*:\s*light-dark\(\s*(#[0-9a-fA-F]{3,6})\s*,\s*(#[0-9a-fA-F]{3,6})\s*\)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(cssSlice)) !== null) {
     pairs.push({ name: m[1], light: m[2], dark: m[3] });
@@ -92,14 +98,16 @@ describe('Accessibility Mode (AA) WCAG 2.2 contrast tokens', () => {
     expect(unitPairs.length).toBe(12);
     for (const { name, light, dark } of unitPairs) {
       for (const bg of lightSurfaces) {
-        expect(contrastRatio(light, bg), `unit light ${name} (${light}) on ${bg}`).toBeGreaterThanOrEqual(
-          4.5
-        );
+        expect(
+          contrastRatio(light, bg),
+          `unit light ${name} (${light}) on ${bg}`
+        ).toBeGreaterThanOrEqual(4.5);
       }
       for (const bg of darkSurfaces) {
-        expect(contrastRatio(dark, bg), `unit dark ${name} (${dark}) on ${bg}`).toBeGreaterThanOrEqual(
-          4.5
-        );
+        expect(
+          contrastRatio(dark, bg),
+          `unit dark ${name} (${dark}) on ${bg}`
+        ).toBeGreaterThanOrEqual(4.5);
       }
     }
   });

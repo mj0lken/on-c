@@ -1,4 +1,4 @@
-import { ArchivedTab, CalculatorTab, SheetRow } from '../types';
+import type { ArchivedTab, CalculatorTab, SheetRow } from '../types';
 
 /**
  * Visually unambiguous lowercase base-28 alphabet:

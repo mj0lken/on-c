@@ -1,11 +1,8 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type React from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/landing.css';
-import { App, AppHandle } from '../App';
-import {
-  getAppRouteHref,
-  getHomeRouteHref,
-  isAppRouteLocation,
-} from '../engine/routing';
+import { App, type AppHandle } from '../App';
+import { getAppRouteHref, getHomeRouteHref, isAppRouteLocation } from '../engine/routing';
 import {
   applyPageThemeToMeta,
   CALC_COLOR_SCHEME_KEY,
@@ -17,13 +14,10 @@ import {
   PAGE_COLOR_SCHEME_KEY,
   persistAppSize,
   resolveEffectiveScheme,
-  SavedAppSize,
+  type SavedAppSize,
 } from '../engine/storage';
-import { ThemePreference } from '../types';
-import type {
-  LiveTutorialControllerHandle,
-  LiveTutorialStatus,
-} from './LiveTutorialController';
+import type { ThemePreference } from '../types';
+import type { LiveTutorialControllerHandle, LiveTutorialStatus } from './LiveTutorialController';
 
 const LiveTutorialController = lazy(() => import('./LiveTutorialController'));
 
@@ -345,9 +339,7 @@ export const LandingPage: React.FC = () => {
 
     requestAnimationFrame(() => {
       el.scrollIntoView({
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-          ? 'auto'
-          : 'smooth',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
         block: 'nearest',
       });
     });
@@ -468,7 +460,9 @@ export const LandingPage: React.FC = () => {
     }
     setAppSize(drag.latest);
     persistAppSize(drag.latest);
-    setResizeAnnouncement(`Calculator resized to ${drag.latest.width} by ${drag.latest.height} pixels`);
+    setResizeAnnouncement(
+      `Calculator resized to ${drag.latest.width} by ${drag.latest.height} pixels`
+    );
     resizeDragRef.current = null;
     setIsResizing(false);
   }, []);
@@ -688,7 +682,13 @@ export const LandingPage: React.FC = () => {
             >
               {tourStatus.isPlaying ? (
                 <>
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
                     <rect x="3.5" y="3" width="3" height="10" rx="0.9" />
                     <rect x="9.5" y="3" width="3" height="10" rx="0.9" />
                   </svg>
@@ -718,7 +718,13 @@ export const LandingPage: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
                     <path d="M4.6 3.1a.8.8 0 0 1 1.2-.7l7.1 4.9a.8.8 0 0 1 0 1.4l-7.1 4.9a.8.8 0 0 1-1.2-.7V3.1Z" />
                   </svg>
                   <span className="calc-under-label">{tourActionLabel}</span>
@@ -752,7 +758,13 @@ export const LandingPage: React.FC = () => {
               target="_blank"
               rel="noopener noreferrer"
             >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
                 <path d="M11.6 8.5c0-1.7 1.4-2.5 1.5-2.6-.8-1.2-2.1-1.3-2.5-1.4-1.1-.1-2.1.6-2.6.6-.6 0-1.4-.6-2.3-.6-1.2 0-2.3.7-2.9 1.8-1.3 2.2-.3 5.4.9 7.2.6.9 1.3 1.8 2.2 1.8.9 0 1.3-.6 2.4-.6 1.1 0 1.4.6 2.4.6 1 0 1.6-.9 2.2-1.7.7-1 1-2 1-2.1-.1 0-2.3-.9-2.3-3ZM9.8 3.2c.5-.6.8-1.4.7-2.2-.7 0-1.6.5-2.1 1.1-.4.5-.8 1.4-.7 2.2.8.1 1.6-.4 2.1-1.1Z" />
               </svg>
               <span>Download for macOS</span>
@@ -922,14 +934,18 @@ export const LandingPage: React.FC = () => {
 
                 <ul className="privacy-points">
                   <li className="privacy-point">
-                    <span className="privacy-check" aria-hidden="true">✓</span>
+                    <span className="privacy-check" aria-hidden="true">
+                      ✓
+                    </span>
                     <span>
                       <strong>No accounts, cookies, or telemetry</strong> — zero analytics scripts,
                       zero tracking pixels, and zero server-side logging.
                     </span>
                   </li>
                   <li className="privacy-point">
-                    <span className="privacy-check" aria-hidden="true">✓</span>
+                    <span className="privacy-check" aria-hidden="true">
+                      ✓
+                    </span>
                     <span>
                       <strong>Safe 30-day local archive</strong> — closed tabs remain restorable in
                       Settings (<code className="privacy-code">7d</code> /{' '}
@@ -938,7 +954,9 @@ export const LandingPage: React.FC = () => {
                     </span>
                   </li>
                   <li className="privacy-point">
-                    <span className="privacy-check" aria-hidden="true">✓</span>
+                    <span className="privacy-check" aria-hidden="true">
+                      ✓
+                    </span>
                     <span>
                       <strong>Offline-capable FX</strong> — fetches public daily reference rates
                       anonymously and falls back seamlessly to cached rates offline.

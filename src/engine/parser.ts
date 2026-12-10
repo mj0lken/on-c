@@ -1,5 +1,23 @@
-import { AngleUnit, CalcValue, DisplayBase } from '../types';
-import { convertCurrency, isDynamicCurrency, resolveCurrency, SYMBOL_TO_CURRENCY } from './currencies';
+import type { AngleUnit, CalcValue, DisplayBase } from '../types';
+import { convertCurrency, isDynamicCurrency, resolveCurrency } from './currencies';
+import {
+  AGGREGATE_FUNCTIONS,
+  ASCII_CONSTANTS,
+  BASE_KEYWORDS,
+  CALLABLE_FUNCTIONS,
+  DATE_KEYWORDS,
+  GREEK_CONSTANTS,
+  matchCurrencySymbol,
+  matchSticky,
+  OPERATOR_KEYWORDS,
+  PARSER_EXTRA_KEYWORDS,
+  PREPOSITION_KEYWORDS,
+  RE_AREA_SUPER_STICKY,
+  RE_NUM_STICKY,
+  RE_WORD_STICKY,
+  RE_WS_STICKY,
+  REF_KEYWORDS,
+} from './lexicon';
 import { areUnitsCompatible, convertUnitValue, resolveUnit, UNITS_BY_ID } from './units';
 
 export interface EvalContext {
@@ -33,16 +51,7 @@ type LexToken =
   | { kind: 'degSym'; tempUnit?: 'C' | 'F' }
   | { kind: 'quoteUnit'; unitId: 'in' | 'ft' };
 
-const MULTI_CHAR_SYMS = Object.keys(SYMBOL_TO_CURRENCY)
-  .filter((s) => s.length > 1)
-  .sort((a, b) => b.length - a.length);
-
-const MULTI_CHAR_SYM_FIRST_CHARS = new Set(MULTI_CHAR_SYMS.map((s) => s[0]));
 const MULTI_CHAR_OP_FIRST_CHARS = new Set(['<', '>', '*']);
-
-const SINGLE_CHAR_SYMS = new Set(
-  Object.keys(SYMBOL_TO_CURRENCY).filter((s) => s.length === 1)
-);
 
 const RE_COLLAPSE_WS = /\s+/g;
 const RE_PHRASE_OPERATORS =
@@ -106,22 +115,11 @@ function normalizePhraseOperators(input: string): string {
   });
 }
 
-const RE_WS_STICKY = /\s+/y;
-
 const RE_HEX_STICKY = /0x([0-9a-fA-F_]+)/iy;
 const RE_BIN_STICKY = /0b([01_]+)/iy;
 const RE_OCT_STICKY = /0o([0-7_]+)/iy;
-const RE_NUM_STICKY =
-  /(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:_\d+)*(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/iy;
 const RE_MAG_SUFFIX_STICKY = /[kM]\b/y;
 const RE_MAG_UNIT_BLOCK_STICKY = /(?:km|kg|kb|kib|kph|kn|kt)\b/iy;
-const RE_AREA_SUPER_STICKY = /(?:mm|cm|m|km|in|ft)²/iy;
-const RE_WORD_STICKY = /[A-Za-z_\u03C0\u03C4\u03C6][A-Za-z0-9_]*/y;
-
-function matchSticky(re: RegExp, str: string, index: number): RegExpExecArray | null {
-  re.lastIndex = index;
-  return re.exec(str);
-}
 
 function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null {
   const src = normalizePhraseOperators(raw);
@@ -137,27 +135,11 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
       continue;
     }
 
-    // Multi-char currency symbol
-    if (MULTI_CHAR_SYM_FIRST_CHARS.has(ch)) {
-      let matchedSym = '';
-      for (const sym of MULTI_CHAR_SYMS) {
-        if (src.startsWith(sym, i)) {
-          matchedSym = sym;
-          break;
-        }
-      }
-      if (matchedSym) {
-        const code = resolveCurrency(matchedSym, defaultCurrency)!;
-        tokens.push({ kind: 'currSym', code, raw: matchedSym });
-        i += matchedSym.length;
-        continue;
-      }
-    }
-
-    if (SINGLE_CHAR_SYMS.has(ch)) {
-      const code = resolveCurrency(ch, defaultCurrency)!;
-      tokens.push({ kind: 'currSym', code, raw: ch });
-      i += 1;
+    const matchedCurrSym = matchCurrencySymbol(src, i);
+    if (matchedCurrSym) {
+      const code = resolveCurrency(matchedCurrSym, defaultCurrency)!;
+      tokens.push({ kind: 'currSym', code, raw: matchedCurrSym });
+      i += matchedCurrSym.length;
       continue;
     }
 
@@ -272,8 +254,7 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     }
 
     if ('+-*×/÷^%!&|~'.includes(ch) || ch === '−' || ch === '⊕') {
-      const norm =
-        ch === '×' ? '*' : ch === '÷' ? '/' : ch === '−' ? '-' : ch === '⊕' ? 'xor' : ch;
+      const norm = ch === '×' ? '*' : ch === '÷' ? '/' : ch === '−' ? '-' : ch === '⊕' ? 'xor' : ch;
       tokens.push({ kind: 'op', value: norm });
       i += 1;
       continue;
@@ -483,7 +464,8 @@ class ExpressionParser {
       const curr = resolveCurrency(t.value, this.ctx.defaultCurrency);
       if (curr) {
         this.pos++;
-        const sourceCode = val.kind === 'currency' && val.currency ? val.currency : this.ctx.defaultCurrency;
+        const sourceCode =
+          val.kind === 'currency' && val.currency ? val.currency : this.ctx.defaultCurrency;
         return {
           kind: 'currency',
           amount: convertCurrency(val.amount, sourceCode, curr, this.ctx.rates),
@@ -504,7 +486,8 @@ class ExpressionParser {
     if (t.kind === 'currSym') {
       if (val.kind === 'unit' || val.kind === 'date') return null;
       this.pos++;
-      const sourceCode = val.kind === 'currency' && val.currency ? val.currency : this.ctx.defaultCurrency;
+      const sourceCode =
+        val.kind === 'currency' && val.currency ? val.currency : this.ctx.defaultCurrency;
       return {
         kind: 'currency',
         amount: convertCurrency(val.amount, sourceCode, t.code, this.ctx.rates),
@@ -695,9 +678,24 @@ class ExpressionParser {
     if (left.kind === 'number' && next.kind === 'ident') {
       const low = next.value.toLowerCase();
       if (
-        ['pi', 'π', 'e', 'tau', 'τ', 'phi', 'φ', 'ans', 'prev', 'sqrt', 'cbrt', 'sin', 'cos', 'tan', 'ln', 'log'].includes(
-          low
-        ) ||
+        [
+          'pi',
+          'π',
+          'e',
+          'tau',
+          'τ',
+          'phi',
+          'φ',
+          'ans',
+          'prev',
+          'sqrt',
+          'cbrt',
+          'sin',
+          'cos',
+          'tan',
+          'ln',
+          'log',
+        ].includes(low) ||
         /^ans\d+$/i.test(low) ||
         this.ctx.variables.has(next.value) ||
         this.ctx.variables.has(low) ||
@@ -717,7 +715,7 @@ class ExpressionParser {
       const exp = this.parsePower();
       if (!exp) return null;
       const expNum = exp.kind === 'percent' ? exp.amount / 100 : exp.amount;
-      return makeNumber(Math.pow(base.amount, expNum));
+      return makeNumber(base.amount ** expNum);
     }
     return base;
   }
@@ -741,55 +739,13 @@ class ExpressionParser {
     const tok = this.peek();
     if (tok?.kind === 'ident') {
       const fnName = tok.value.toLowerCase();
-      if (this.isCallableFunction(fnName)) {
+      if (CALLABLE_FUNCTIONS.has(fnName)) {
         this.pos++;
         return this.parseFunctionApplication(fnName);
       }
     }
 
     return this.parsePostfix();
-  }
-
-  private isCallableFunction(low: string): boolean {
-    return [
-      'sin',
-      'cos',
-      'tan',
-      'asin',
-      'acos',
-      'atan',
-      'arcsin',
-      'arccos',
-      'arctan',
-      'atan2',
-      'sinh',
-      'cosh',
-      'tanh',
-      'sqrt',
-      'cbrt',
-      'root',
-      'abs',
-      'sign',
-      'exp',
-      'pow',
-      'ln',
-      'log',
-      'log10',
-      'log2',
-      'round',
-      'floor',
-      'ceil',
-      'trunc',
-      'fact',
-      'gcd',
-      'lcm',
-      'ncr',
-      'choose',
-      'npr',
-      'min',
-      'max',
-      'clamp',
-    ].includes(low);
   }
 
   private parseFunctionApplication(fn: string): CalcValue | null {
@@ -848,7 +804,7 @@ class ExpressionParser {
       case 'cbrt':
         return makeNumber(Math.cbrt(x));
       case 'root':
-        return args.length >= 2 && y !== 0 ? makeNumber(Math.pow(x, 1 / y)) : null;
+        return args.length >= 2 && y !== 0 ? makeNumber(x ** (1 / y)) : null;
       case 'abs':
         return { ...args[0], amount: Math.abs(x) };
       case 'sign':
@@ -856,7 +812,7 @@ class ExpressionParser {
       case 'exp':
         return makeNumber(Math.exp(x));
       case 'pow':
-        return args.length >= 2 ? makeNumber(Math.pow(x, y)) : null;
+        return args.length >= 2 ? makeNumber(x ** y) : null;
       case 'ln':
         return x > 0 ? makeNumber(Math.log(x)) : null;
       case 'log10':
@@ -895,7 +851,7 @@ class ExpressionParser {
         return args.length >= 2 ? fromRadians(Math.atan2(x, y)) : null;
       case 'round': {
         const decimals = args.length >= 2 ? Math.trunc(y) : 0;
-        const factor = Math.pow(10, decimals);
+        const factor = 10 ** decimals;
         return { ...args[0], amount: Math.round(x * factor) / factor };
       }
       case 'floor':
@@ -979,7 +935,7 @@ class ExpressionParser {
       if (next.kind === 'op' && (next.value === '²' || next.value === '³')) {
         const p = next.value === '²' ? 2 : 3;
         this.pos++;
-        atom = makeNumber(Math.pow(atom.amount, p), atom.displayBase);
+        atom = makeNumber(atom.amount ** p, atom.displayBase);
         continue;
       }
 
@@ -991,9 +947,23 @@ class ExpressionParser {
           (afterPct.kind === 'num' ||
             afterPct.kind === 'lparen' ||
             (afterPct.kind === 'ident' &&
-              !['of', 'off', 'on', 'in', 'to', 'as', 'plus', 'and', 'with', 'minus', 'subtract', 'without', 'times', 'over', '__as_pct_of__'].includes(
-                afterPct.value.toLowerCase()
-              )));
+              ![
+                'of',
+                'off',
+                'on',
+                'in',
+                'to',
+                'as',
+                'plus',
+                'and',
+                'with',
+                'minus',
+                'subtract',
+                'without',
+                'times',
+                'over',
+                '__as_pct_of__',
+              ].includes(afterPct.value.toLowerCase())));
 
         this.pos++;
         if (looksLikeModuloOperand) {
@@ -1070,7 +1040,10 @@ class ExpressionParser {
             afterIn.kind === 'rparen' ||
             afterIn.kind === 'comma' ||
             afterIn.kind === 'op' ||
-            (afterIn.kind === 'ident' && ['in', 'to', 'as', 'plus', 'minus', 'and', 'with', 'without'].includes(afterIn.value.toLowerCase()));
+            (afterIn.kind === 'ident' &&
+              ['in', 'to', 'as', 'plus', 'minus', 'and', 'with', 'without'].includes(
+                afterIn.value.toLowerCase()
+              ));
 
           if (isInchUnit && atom.kind === 'number') {
             this.pos++;
@@ -1183,7 +1156,11 @@ class ExpressionParser {
     const afterCompound = this.peek();
     if (secondUnitId === 'in' && afterCompound?.kind === 'ident') {
       const targetUnit = resolveUnit(afterCompound.value);
-      if (targetUnit && targetUnit.category === 'length' && !['in'].includes(afterCompound.value.toLowerCase())) {
+      if (
+        targetUnit &&
+        targetUnit.category === 'length' &&
+        !['in'].includes(afterCompound.value.toLowerCase())
+      ) {
         const conv = convertUnitValue(combined.amount, 'in', targetUnit.id);
         if (conv !== null) {
           this.pos++;
@@ -1262,7 +1239,15 @@ class ExpressionParser {
       }
       if (low === 'today' || low === 'tomorrow' || low === 'yesterday') {
         this.pos++;
-        const d = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 12, 0, 0, 0);
+        const d = new Date(
+          nowDate.getFullYear(),
+          nowDate.getMonth(),
+          nowDate.getDate(),
+          12,
+          0,
+          0,
+          0
+        );
         if (low === 'tomorrow') d.setDate(d.getDate() + 1);
         if (low === 'yesterday') d.setDate(d.getDate() - 1);
         return { kind: 'date', amount: d.getTime() };
@@ -1340,7 +1325,12 @@ class ExpressionParser {
     // Currency +/- Currency
     if (left.kind === 'currency' && left.currency) {
       if (right.kind === 'currency' && right.currency) {
-        const rhsInLeft = convertCurrency(right.amount, right.currency, left.currency, this.ctx.rates);
+        const rhsInLeft = convertCurrency(
+          right.amount,
+          right.currency,
+          left.currency,
+          this.ctx.rates
+        );
         return {
           ...left,
           amount: left.amount + sign * rhsInLeft,
@@ -1440,7 +1430,12 @@ class ExpressionParser {
 
     // Currency / Currency => dimensionless ratio
     if (left.kind === 'currency' && left.currency && right.kind === 'currency' && right.currency) {
-      const rhsInLeft = convertCurrency(right.amount, right.currency, left.currency, this.ctx.rates);
+      const rhsInLeft = convertCurrency(
+        right.amount,
+        right.currency,
+        left.currency,
+        this.ctx.rates
+      );
       if (rhsInLeft === 0) return null;
       return makeNumber(left.amount / rhsInLeft);
     }
@@ -1491,99 +1486,21 @@ const AREA_UNIT_MAP: Record<string, string> = Object.assign(
 );
 
 const KNOWN_KEYWORDS_AND_BASES = new Set([
-  'in',
-  'to',
-  'as',
-  'of',
-  'off',
-  'on',
-  'plus',
-  'and',
-  'with',
-  'minus',
-  'subtract',
-  'without',
-  'times',
-  'mul',
-  'over',
-  'mod',
-  'modulo',
-  'xor',
-  'hex',
-  'hexadecimal',
-  'bin',
-  'binary',
-  'oct',
-  'octal',
-  'dec',
-  'decimal',
-  'percent',
-  'percentage',
-  'ans',
-  'prev',
-  'sum',
-  'total',
-  'avg',
-  'average',
-  'mean',
-  'pi',
-  'π',
-  'tau',
-  'τ',
-  'e',
-  'phi',
-  'φ',
-  'today',
-  'now',
-  'tomorrow',
-  'yesterday',
-  '__as_pct_of__',
-]);
-
-const CALLABLE_FN_SET = new Set([
-  'sin',
-  'cos',
-  'tan',
-  'asin',
-  'acos',
-  'atan',
-  'arcsin',
-  'arccos',
-  'arctan',
-  'atan2',
-  'sinh',
-  'cosh',
-  'tanh',
-  'sqrt',
-  'cbrt',
-  'root',
-  'abs',
-  'sign',
-  'exp',
-  'pow',
-  'ln',
-  'log',
-  'log10',
-  'log2',
-  'round',
-  'floor',
-  'ceil',
-  'trunc',
-  'fact',
-  'gcd',
-  'lcm',
-  'ncr',
-  'choose',
-  'npr',
-  'min',
-  'max',
-  'clamp',
+  ...PREPOSITION_KEYWORDS,
+  ...OPERATOR_KEYWORDS,
+  ...BASE_KEYWORDS,
+  ...PARSER_EXTRA_KEYWORDS,
+  ...REF_KEYWORDS,
+  ...AGGREGATE_FUNCTIONS,
+  ...ASCII_CONSTANTS,
+  ...GREEK_CONSTANTS,
+  ...DATE_KEYWORDS,
 ]);
 
 function filterDescriptiveWords(tokens: LexToken[], ctx: EvalContext): LexToken[] {
   const isKnownIdent = (raw: string): boolean => {
     const low = raw.toLowerCase();
-    if (KNOWN_KEYWORDS_AND_BASES.has(low) || CALLABLE_FN_SET.has(low)) return true;
+    if (KNOWN_KEYWORDS_AND_BASES.has(low) || CALLABLE_FUNCTIONS.has(low)) return true;
     if (/^ans\d+$/i.test(low)) return true;
     if (ctx.variables.has(raw) || ctx.variables.has(low)) return true;
     if (ctx.forbiddenFutureVars.has(low)) return true;

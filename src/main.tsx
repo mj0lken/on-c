@@ -56,9 +56,7 @@ if (typeof document !== 'undefined') {
       const target = ev.target;
       if (!(target instanceof HTMLElement) || !target.id) return;
       const open = target.matches(':popover-open');
-      for (const trig of document.querySelectorAll(
-        `[interestfor="${CSS.escape(target.id)}"]`
-      )) {
+      for (const trig of document.querySelectorAll(`[interestfor="${CSS.escape(target.id)}"]`)) {
         if (ownedHintTriggers.has(trig)) {
           trig.setAttribute('aria-expanded', String(open));
         }
@@ -92,23 +90,6 @@ if (typeof document !== 'undefined') {
 // Conditionally load Popover API polyfill when native support is missing
 if (typeof HTMLElement !== 'undefined' && !Object.hasOwn(HTMLElement.prototype, 'popover')) {
   void import('@oddbird/popover-polyfill');
-}
-
-// Conditionally load `interestfor` polyfill when native support is missing
-if (
-  typeof HTMLButtonElement !== 'undefined' &&
-  !('interestForElement' in HTMLButtonElement.prototype)
-) {
-  void import('interestfor');
-}
-
-// Conditionally load `focusgroup` polyfill when native support is missing
-if (typeof HTMLElement !== 'undefined' && !Object.hasOwn(HTMLElement.prototype, 'focusGroup')) {
-  void import('@microsoft/focusgroup-polyfill').then((mod) => {
-    if (typeof mod.polyfill === 'function') {
-      mod.polyfill(document.documentElement);
-    }
-  });
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

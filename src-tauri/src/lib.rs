@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent};
 #[cfg(not(target_os = "macos"))]
@@ -232,7 +232,8 @@ fn compute_wing_window_frame(
     let mut new_left_phys = (new_left * safe_scale).round() as i32;
     let mut new_right_phys = (new_right * safe_scale).round() as i32;
     let min_sheet_phys = (MIN_SHEET_WIDTH_LOGICAL * safe_scale).round().max(1.0) as i32;
-    let base_sheet_phys = ((current_width as i32) - prev_left_phys - prev_right_phys).max(min_sheet_phys);
+    let base_sheet_phys =
+        ((current_width as i32) - prev_left_phys - prev_right_phys).max(min_sheet_phys);
     let mut target_width_i32 = base_sheet_phys + new_left_phys + new_right_phys;
 
     let mut fits = true;
@@ -333,7 +334,12 @@ fn init_macos_fixed_canvas(window: &WebviewWindow) {
                 let ns_window: &objc2_app_kit::NSWindow =
                     unsafe { &*(ns_window_ptr as *const objc2_app_kit::NSWindow) };
                 let frame = ns_window.frame();
-                sync_macos_fixed_canvas_webview(ns_window, frame.size.width, frame.size.height, 0.0);
+                sync_macos_fixed_canvas_webview(
+                    ns_window,
+                    frame.size.width,
+                    frame.size.height,
+                    0.0,
+                );
             }
         }
     };
@@ -408,39 +414,56 @@ fn apply_macos_wing_frame_on_main(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-fn apply_macos_wing_frame(
-    window: &WebviewWindow,
-    pos_x: i32,
-    cur_width: u32,
-    safe_scale: f64,
-    plan: &WingFramePlan,
-) -> Result<(), String> {
-    let args = MacWingFrameArgs {
-        pos_x,
-        cur_width,
-        safe_scale,
-        target_x: plan.target_x,
-        target_width: plan.target_width,
-        min_width_logical: plan.min_width_logical,
-        sheet_width_logical: plan.sheet_width_logical,
-        applied_left_logical: plan.next_tracker.applied_left,
-    };
+struct ApplyingWingGuard<'a>(&'a AtomicBool);
 
-    if objc2::MainThreadMarker::new().is_some() {
-        return apply_macos_wing_frame_on_main(window, args);
+impl<'a> ApplyingWingGuard<'a> {
+    fn enter(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for ApplyingWingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn apply_wing_layout_with<F>(
+    wings_state: &SideWingsState,
+    is_fullscreen: bool,
+    metrics: WingWindowMetrics,
+    left_width: f64,
+    right_width: f64,
+    apply_frame: F,
+) -> Result<SideWingsLayoutResult, String>
+where
+    F: FnOnce(&WingFramePlan) -> Result<(), String>,
+{
+    if is_fullscreen && (left_width > 0.0 || right_width > 0.0) {
+        return Ok(SideWingsLayoutResult { fits: false });
     }
 
-    let (tx, rx) = std::sync::mpsc::channel();
-    let win_clone = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let _ = tx.send(apply_macos_wing_frame_on_main(&win_clone, args));
-        })
-        .map_err(|e| format!("Failed to dispatch window frame update to main thread: {e}"))?;
+    let current_tracker = {
+        let guard = wings_state
+            .tracker
+            .lock()
+            .map_err(|_| "Failed to lock wing layout state".to_string())?;
+        *guard
+    };
 
-    rx.recv()
-        .map_err(|_| "Main thread dropped wing frame update result".to_string())?
+    let plan = compute_wing_window_frame(metrics, current_tracker, left_width, right_width);
+
+    if plan.target_width != metrics.current_width || plan.target_x != metrics.current_x {
+        let _guard = ApplyingWingGuard::enter(&wings_state.applying);
+        apply_frame(&plan)?;
+    }
+
+    if let Ok(mut guard) = wings_state.tracker.lock() {
+        *guard = plan.next_tracker;
+    }
+
+    Ok(SideWingsLayoutResult { fits: plan.fits })
 }
 
 fn read_sheet_window_size(window: &WebviewWindow) -> Result<tauri::PhysicalSize<u32>, String> {
@@ -458,88 +481,103 @@ async fn set_side_wings_layout(
     left_width: f64,
     right_width: f64,
 ) -> Result<SideWingsLayoutResult, String> {
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let safe_scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
+    let _ = &state;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let win_clone = window.clone();
 
-    if window.is_fullscreen().unwrap_or(false) && (left_width > 0.0 || right_width > 0.0) {
-        return Ok(SideWingsLayoutResult { fits: false });
-    }
+    window
+        .run_on_main_thread(move || {
+            let result = (|| -> Result<SideWingsLayoutResult, String> {
+                let scale = win_clone.scale_factor().unwrap_or(1.0);
+                let safe_scale = if scale.is_finite() && scale > 0.0 {
+                    scale
+                } else {
+                    1.0
+                };
+                let is_fullscreen = win_clone.is_fullscreen().unwrap_or(false);
+                if is_fullscreen && (left_width > 0.0 || right_width > 0.0) {
+                    return Ok(SideWingsLayoutResult { fits: false });
+                }
 
-    let pos = window
-        .outer_position()
-        .map_err(|e| format!("Failed to read window position: {e}"))?;
-    let size = read_sheet_window_size(&window)?;
-    let monitor_bounds = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .map(|m| (m.position().x, m.size().width));
+                let pos = win_clone
+                    .outer_position()
+                    .map_err(|e| format!("Failed to read window position: {e}"))?;
+                let size = read_sheet_window_size(&win_clone)?;
+                let monitor_bounds = win_clone
+                    .current_monitor()
+                    .ok()
+                    .flatten()
+                    .map(|m| (m.position().x, m.size().width));
 
-    let current_tracker = {
-        let guard = state
-            .tracker
-            .lock()
-            .map_err(|_| "Failed to lock wing layout state".to_string())?;
-        *guard
-    };
+                let wings = win_clone.app_handle().state::<SideWingsState>();
+                let metrics = WingWindowMetrics {
+                    current_x: pos.x,
+                    current_width: size.width,
+                    scale: safe_scale,
+                    monitor_bounds,
+                };
 
-    let plan = compute_wing_window_frame(
-        WingWindowMetrics {
-            current_x: pos.x,
-            current_width: size.width,
-            scale: safe_scale,
-            monitor_bounds,
-        },
-        current_tracker,
-        left_width,
-        right_width,
-    );
+                apply_wing_layout_with(
+                    &wings,
+                    is_fullscreen,
+                    metrics,
+                    left_width,
+                    right_width,
+                    |plan| {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let args = MacWingFrameArgs {
+                                pos_x: pos.x,
+                                cur_width: size.width,
+                                safe_scale,
+                                target_x: plan.target_x,
+                                target_width: plan.target_width,
+                                min_width_logical: plan.min_width_logical,
+                                sheet_width_logical: plan.sheet_width_logical,
+                                applied_left_logical: plan.next_tracker.applied_left,
+                            };
+                            apply_macos_wing_frame_on_main(&win_clone, args)
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            let min_size = Some(Size::Logical(LogicalSize::new(
+                                plan.min_width_logical,
+                                MIN_SHEET_HEIGHT_LOGICAL,
+                            )));
+                            let target_size =
+                                Size::Physical(PhysicalSize::new(plan.target_width, size.height));
+                            let target_pos =
+                                Position::Physical(PhysicalPosition::new(plan.target_x, pos.y));
 
-    if plan.target_width != size.width || plan.target_x != pos.x {
-        state.applying.store(true, Ordering::SeqCst);
-        #[cfg(target_os = "macos")]
-        let res = apply_macos_wing_frame(&window, pos.x, size.width, safe_scale, &plan);
+                            if plan.target_width <= size.width {
+                                win_clone
+                                    .set_min_size(min_size)
+                                    .and_then(|_| win_clone.set_size(target_size))
+                                    .and_then(|_| win_clone.set_position(target_pos))
+                            } else {
+                                win_clone
+                                    .set_size(target_size)
+                                    .and_then(|_| win_clone.set_position(target_pos))
+                                    .and_then(|_| win_clone.set_min_size(min_size))
+                            }
+                            .map_err(|e| format!("Failed to update window frame: {e}"))
+                        }
+                    },
+                )
+            })();
+            let _ = tx.send(result);
+        })
+        .map_err(|e| format!("Failed to dispatch window frame update to main thread: {e}"))?;
 
-        #[cfg(not(target_os = "macos"))]
-        let res = {
-            let min_size = Some(Size::Logical(LogicalSize::new(
-                plan.min_width_logical,
-                MIN_SHEET_HEIGHT_LOGICAL,
-            )));
-            let target_size = Size::Physical(PhysicalSize::new(plan.target_width, size.height));
-            let target_pos = Position::Physical(PhysicalPosition::new(plan.target_x, pos.y));
-
-            if plan.target_width <= size.width {
-                window
-                    .set_min_size(min_size)
-                    .and_then(|_| window.set_size(target_size))
-                    .and_then(|_| window.set_position(target_pos))
-            } else {
-                window
-                    .set_size(target_size)
-                    .and_then(|_| window.set_position(target_pos))
-                    .and_then(|_| window.set_min_size(min_size))
-            }
-            .map_err(|e| format!("Failed to update window frame: {e}"))
-        };
-
-        state.applying.store(false, Ordering::SeqCst);
-        res?;
-    }
-
-    if let Ok(mut guard) = state.tracker.lock() {
-        *guard = plan.next_tracker;
-    }
-
-    Ok(SideWingsLayoutResult { fits: plan.fits })
+    rx.await
+        .map_err(|_| "Main thread dropped wing frame update result".to_string())?
 }
 
 fn parse_menu_bar_pref(raw: &str) -> bool {
-    !matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off")
+    !matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off"
+    )
 }
 
 fn menu_bar_pref_path(app: &AppHandle) -> Option<PathBuf> {
@@ -618,8 +656,7 @@ async fn set_menu_bar_icon_visible(
             tray.set_visible(true)
                 .map_err(|e| format!("Failed to show menu bar icon: {e}"))?;
         } else {
-            ensure_tray_icon(&app)
-                .map_err(|e| format!("Failed to create menu bar icon: {e}"))?;
+            ensure_tray_icon(&app).map_err(|e| format!("Failed to create menu bar icon: {e}"))?;
         }
     } else if let Some(tray) = tray_opt {
         tray.set_visible(false)
@@ -674,9 +711,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(target_os = "macos")]
-    let builder = builder.append_invoke_initialization_script(
-        "window.__ONC_MACOS_FIXED_CANVAS__ = true;",
-    );
+    let builder =
+        builder.append_invoke_initialization_script("window.__ONC_MACOS_FIXED_CANVAS__ = true;");
 
     let app = builder
         .setup(|app| {
@@ -772,11 +808,13 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        RELEASES_LATEST_URL, TRAY_ICON_ALPHA, TRAY_ICON_HEIGHT, TRAY_ICON_WIDTH,
-        WingWindowMetrics, WingWindowTracker, build_release_page_url, build_tray_icon_image,
+        apply_wing_layout_with, build_release_page_url, build_tray_icon_image,
         compute_wing_window_frame, is_menu_bar_already_synced, parse_menu_bar_pref,
         sanitize_export_parts, save_export_file_to_dir, write_menu_bar_pref_at,
+        SideWingsLayoutResult, SideWingsState, WingWindowMetrics, WingWindowTracker,
+        RELEASES_LATEST_URL, TRAY_ICON_ALPHA, TRAY_ICON_HEIGHT, TRAY_ICON_WIDTH,
     };
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn left_wing_expands_and_restores_anchored_sheet_on_retina() {
@@ -904,7 +942,10 @@ mod tests {
 
     #[test]
     fn tray_template_icon_decodes_cleanly() {
-        assert_eq!(TRAY_ICON_ALPHA.len(), (TRAY_ICON_WIDTH * TRAY_ICON_HEIGHT) as usize);
+        assert_eq!(
+            TRAY_ICON_ALPHA.len(),
+            (TRAY_ICON_WIDTH * TRAY_ICON_HEIGHT) as usize
+        );
         let img = build_tray_icon_image();
         assert_eq!(img.width(), TRAY_ICON_WIDTH);
         assert_eq!(img.height(), TRAY_ICON_HEIGHT);
@@ -934,14 +975,17 @@ mod tests {
             "https://github.com/mj0lken/on-c/releases/tag/v1.3.2-rc.1"
         );
         assert_eq!(build_release_page_url(Some("../evil")), RELEASES_LATEST_URL);
-        assert_eq!(build_release_page_url(Some("1.3.2?x=1")), RELEASES_LATEST_URL);
+        assert_eq!(
+            build_release_page_url(Some("1.3.2?x=1")),
+            RELEASES_LATEST_URL
+        );
         assert_eq!(build_release_page_url(Some("")), RELEASES_LATEST_URL);
     }
 
     #[test]
     fn updater_config_defines_https_endpoint_and_signed_version_enforcement() {
-        let conf: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid tauri.conf.json");
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
         let updater = &conf["plugins"]["updater"];
         let pubkey = updater["pubkey"].as_str().expect("updater pubkey string");
         assert!(pubkey.len() > 40);
@@ -988,10 +1032,7 @@ mod tests {
 
     #[test]
     fn save_export_file_writes_async_dedupes_and_sanitizes() {
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "onc-export-test-{}",
-            std::process::id()
-        ));
+        let tmp_dir = std::env::temp_dir().join(format!("onc-export-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp_dir);
         std::fs::create_dir_all(&tmp_dir).expect("create temp dir");
 
@@ -1050,5 +1091,87 @@ mod tests {
         if let Some(parent) = pref_path.parent() {
             let _ = std::fs::remove_dir_all(parent);
         }
+    }
+
+    #[test]
+    fn wing_layout_state_transitions_and_applying_guard_behave_atomically() {
+        let state = SideWingsState::default();
+        let metrics = WingWindowMetrics {
+            current_x: 400,
+            current_width: 490,
+            scale: 1.0,
+            monitor_bounds: Some((0, 1440)),
+        };
+
+        // Fullscreen short-circuits without invoking apply_frame or mutating tracker
+        let mut called = false;
+        let fs_res = apply_wing_layout_with(&state, true, metrics, 250.0, 0.0, |_| {
+            called = true;
+            Ok(())
+        })
+        .expect("fullscreen returns Ok");
+        assert_eq!(fs_res, SideWingsLayoutResult { fits: false });
+        assert!(!called);
+        assert!(!state.applying.load(Ordering::SeqCst));
+        assert_eq!(*state.tracker.lock().unwrap(), WingWindowTracker::default());
+
+        // Error during apply_frame resets applying guard via RAII and preserves previous tracker
+        let err = apply_wing_layout_with(&state, false, metrics, 250.0, 0.0, |_| {
+            assert!(state.applying.load(Ordering::SeqCst));
+            Err("simulated failure".to_string())
+        })
+        .expect_err("propagates frame error");
+        assert_eq!(err, "simulated failure");
+        assert!(!state.applying.load(Ordering::SeqCst));
+        assert_eq!(*state.tracker.lock().unwrap(), WingWindowTracker::default());
+
+        // Successful apply_frame updates tracker and resets applying guard
+        let ok_res = apply_wing_layout_with(&state, false, metrics, 250.0, 0.0, |plan| {
+            assert!(state.applying.load(Ordering::SeqCst));
+            assert_eq!(plan.target_width, 740);
+            assert_eq!(plan.target_x, 150);
+            Ok(())
+        })
+        .expect("apply succeeds");
+        assert_eq!(ok_res, SideWingsLayoutResult { fits: true });
+        assert!(!state.applying.load(Ordering::SeqCst));
+        assert_eq!(state.tracker.lock().unwrap().applied_left, 250.0);
+
+        // Identical frame skips apply_frame callback
+        let mut noop_called = false;
+        let noop_metrics = WingWindowMetrics {
+            current_x: 150,
+            current_width: 740,
+            scale: 1.0,
+            monitor_bounds: Some((0, 1440)),
+        };
+        let noop_res = apply_wing_layout_with(&state, false, noop_metrics, 250.0, 0.0, |_| {
+            noop_called = true;
+            Ok(())
+        })
+        .expect("noop succeeds");
+        assert_eq!(noop_res, SideWingsLayoutResult { fits: true });
+        assert!(!noop_called);
+    }
+
+    #[test]
+    fn wing_layout_oneshot_dispatch_delivers_result_and_handles_dropped_sender() {
+        let delivered = tauri::async_runtime::block_on(async {
+            let (tx, rx) = tokio::sync::oneshot::channel::<Result<SideWingsLayoutResult, String>>();
+            let _ = tx.send(Ok(SideWingsLayoutResult { fits: true }));
+            rx.await
+                .map_err(|_| "Main thread dropped wing frame update result".to_string())?
+        })
+        .expect("oneshot delivers result");
+        assert_eq!(delivered, SideWingsLayoutResult { fits: true });
+
+        let dropped_err = tauri::async_runtime::block_on(async {
+            let (tx, rx) = tokio::sync::oneshot::channel::<Result<SideWingsLayoutResult, String>>();
+            drop(tx);
+            rx.await
+                .map_err(|_| "Main thread dropped wing frame update result".to_string())?
+        })
+        .expect_err("dropped sender returns error");
+        assert_eq!(dropped_err, "Main thread dropped wing frame update result");
     }
 }

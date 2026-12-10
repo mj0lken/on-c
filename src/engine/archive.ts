@@ -1,4 +1,4 @@
-import { ArchivedTab, ArchiveRetentionDays, CalculatorTab } from '../types';
+import type { ArchivedTab, ArchiveRetentionDays, CalculatorTab } from '../types';
 import { isBareHeadingPrompt } from './tabNaming';
 
 interface WallClockParts {
@@ -137,10 +137,7 @@ function getDurationFormatter(): DurationFormatLike | null {
   try {
     const ctor = (
       Intl as unknown as {
-        DurationFormat?: new (
-          locale: string,
-          options: { style: 'short' }
-        ) => DurationFormatLike;
+        DurationFormat?: new (locale: string, options: { style: 'short' }) => DurationFormatLike;
       }
     ).DurationFormat;
     cachedDurationFormatter = ctor ? new ctor('en-US', { style: 'short' }) : null;
@@ -189,6 +186,67 @@ export interface ArchiveStatusInfo {
   previewText: string;
 }
 
+interface ArchiveExpiryCacheEntry {
+  archivedAtEpochMs: number;
+  archivedTimeZone: string | undefined;
+  resolvedTz: string;
+  expiresByRetention: Partial<Record<ArchiveRetentionDays, number>>;
+}
+
+const ARCHIVE_EXPIRY_CACHE = new WeakMap<ArchivedTab, ArchiveExpiryCacheEntry>();
+
+function getCachedArchiveExpiryRecord(entry: ArchivedTab): ArchiveExpiryCacheEntry {
+  const cached = ARCHIVE_EXPIRY_CACHE.get(entry);
+  if (
+    cached &&
+    cached.archivedAtEpochMs === entry.archivedAtEpochMs &&
+    cached.archivedTimeZone === entry.archivedTimeZone
+  ) {
+    return cached;
+  }
+  const resolvedTz = resolveValidTimeZone(entry.archivedTimeZone);
+  const fresh: ArchiveExpiryCacheEntry = {
+    archivedAtEpochMs: entry.archivedAtEpochMs,
+    archivedTimeZone: entry.archivedTimeZone,
+    resolvedTz,
+    expiresByRetention: {},
+  };
+  ARCHIVE_EXPIRY_CACHE.set(entry, fresh);
+  return fresh;
+}
+
+export function getArchiveExpiresEpochMs(
+  entry: ArchivedTab,
+  retentionDays: ArchiveRetentionDays
+): number {
+  const record = getCachedArchiveExpiryRecord(entry);
+  const existing = record.expiresByRetention[retentionDays];
+  if (existing !== undefined) return existing;
+
+  const archivedParts = getWallClockParts(entry.archivedAtEpochMs, record.resolvedTz);
+  const expiresEpochMs = wallTimeToEpochMs(
+    archivedParts.year,
+    archivedParts.month,
+    archivedParts.day + retentionDays,
+    archivedParts.hour,
+    archivedParts.minute,
+    archivedParts.second,
+    archivedParts.millisecond,
+    record.resolvedTz
+  );
+  record.expiresByRetention[retentionDays] = expiresEpochMs;
+  return expiresEpochMs;
+}
+
+export function isArchiveEntryExpired(
+  entry: ArchivedTab,
+  retentionDays: ArchiveRetentionDays,
+  nowEpochMs?: number
+): boolean {
+  const nowMs = nowEpochMs ?? Date.now();
+  return nowMs >= getArchiveExpiresEpochMs(entry, retentionDays);
+}
+
 /**
  * Computes DST-safe calendar-day archive retention duration and localized countdown text
  * using native `Date`, `Intl.DateTimeFormat` parts, and `Intl.DurationFormat`.
@@ -198,26 +256,14 @@ export function getArchiveStatusInfo(
   retentionDays: ArchiveRetentionDays,
   nowEpochMs?: number
 ): ArchiveStatusInfo {
-  const nonEmptyLines = entry.tab.rows
-    .map((r) => r.text.trim())
-    .filter((line) => line.length > 0);
+  const nonEmptyLines = entry.tab.rows.map((r) => r.text.trim()).filter((line) => line.length > 0);
   const nonEmptyLineCount = nonEmptyLines.length;
   const previewText = nonEmptyLines.slice(0, 2).join(' · ') || 'Empty sheet';
 
-  const tz = resolveValidTimeZone(entry.archivedTimeZone);
+  const record = getCachedArchiveExpiryRecord(entry);
+  const tz = record.resolvedTz;
   const nowMs = nowEpochMs ?? Date.now();
-
-  const archivedParts = getWallClockParts(entry.archivedAtEpochMs, tz);
-  const expiresEpochMs = wallTimeToEpochMs(
-    archivedParts.year,
-    archivedParts.month,
-    archivedParts.day + retentionDays,
-    archivedParts.hour,
-    archivedParts.minute,
-    archivedParts.second,
-    archivedParts.millisecond,
-    tz
-  );
+  const expiresEpochMs = getArchiveExpiresEpochMs(entry, retentionDays);
 
   if (nowMs >= expiresEpochMs) {
     return {
@@ -268,9 +314,7 @@ export function getArchiveStatusInfo(
   const hours = Math.floor(remMinutes / 60);
   const minutes = remMinutes % 60;
   const isoRemaining =
-    days === 0 && hours === 0 && minutes === 0
-      ? 'PT1M'
-      : formatIsoDuration(days, hours, minutes);
+    days === 0 && hours === 0 && minutes === 0 ? 'PT1M' : formatIsoDuration(days, hours, minutes);
 
   return {
     isExpired: false,
@@ -287,7 +331,6 @@ export function pruneExpiredArchives(
   nowEpochMs?: number
 ): ArchivedTab[] {
   if (archives.length === 0) return archives;
-  return archives.filter(
-    (entry) => !getArchiveStatusInfo(entry, retentionDays, nowEpochMs).isExpired
-  );
+  const nowMs = nowEpochMs ?? Date.now();
+  return archives.filter((entry) => !isArchiveEntryExpired(entry, retentionDays, nowMs));
 }

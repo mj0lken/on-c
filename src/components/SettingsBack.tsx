@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
+import type {
   AngleUnit,
   ArchivedTab,
   ArchiveRetentionDays,
@@ -8,10 +8,10 @@ import {
   ThemePreference,
   ThousandsSeparator,
 } from '../types';
-import { ExchangeRatesState } from '../engine/currencies';
+import type { ExchangeRatesState } from '../engine/currencies';
 import { CurrencyBrowser } from './CurrencyBrowser';
 import { getArchiveStatusInfo } from '../engine/archive';
-import { formatCheckedAgo, UpdateCheckResult } from '../hooks/useAppUpdater';
+import { formatCheckedAgo, type UpdateCheckResult } from '../hooks/useAppUpdater';
 
 interface SettingsBackProps {
   isVisible?: boolean;
@@ -40,7 +40,6 @@ interface SettingsBackProps {
   onFlipBack: () => void;
   backButtonRef?: React.Ref<HTMLButtonElement>;
 }
-
 
 export interface SettingsClockTickOptions {
   isVisible: boolean;
@@ -470,9 +469,7 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
               aria-label="Thin font weight (400)"
               data-px-tip="Weight 400"
               className="font-toggle-btn seg-btn-has-tip"
-              onClick={() =>
-                onUpdateSettings({ fontWeight: isThinFont ? 'thick' : 'light' })
-              }
+              onClick={() => onUpdateSettings({ fontWeight: isThinFont ? 'thick' : 'light' })}
             >
               Thin
             </button>
@@ -579,7 +576,9 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
                 onClick={onCheckForUpdates}
                 disabled={isCheckingUpdate}
                 title="Check for updates"
-                aria-label={isCheckingUpdate ? 'Checking for updates' : `v${appVersion} — Check for update`}
+                aria-label={
+                  isCheckingUpdate ? 'Checking for updates' : `v${appVersion} — Check for update`
+                }
               >
                 <span className="version-pill-ver">v{appVersion}</span>
                 <span className="version-pill-action">

@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { CalculatorSettings, CalculatorTab, SheetRow } from '../types';
+import type { CalculatorSettings, CalculatorTab, SheetRow } from '../types';
 import { getInitialRates } from './currencies';
-import { computeSheetTotalText, evaluateSheet, formatCompactCalcValue } from './evaluator';
+import {
+  computeSheetTotalText,
+  evaluateSheet,
+  formatCompactCalcValue,
+  SheetEvalSession,
+} from './evaluator';
 import { highlightLine } from './tokenizer';
 import {
   createArchivedTab,
+  getArchiveExpiresEpochMs,
   getArchiveStatusInfo,
+  isArchiveEntryExpired,
   isTabWorthArchiving,
   pruneExpiredArchives,
 } from './archive';
@@ -106,11 +113,7 @@ describe('on/c Numi evaluation engine', () => {
   });
 
   it('allows referencing older row autoVar (ans1) below it, marks isAutoVarReferenced accurately, and blocks earlier refs', () => {
-    const validRows = makeRows([
-      { text: '1 + 2', autoVar: 'ans1' },
-      'ans + 4',
-      'ans + ans1',
-    ]);
+    const validRows = makeRows([{ text: '1 + 2', autoVar: 'ans1' }, 'ans + 4', 'ans + ans1']);
     const validRes = evaluateSheet(validRows, defaultSettings, fixedRates);
     expect(validRes[0].formatted).toBe('3');
     expect(validRes[0].isAutoVarReferenced).toBe(true);
@@ -123,11 +126,7 @@ describe('on/c Numi evaluation engine', () => {
     const unrefRes = evaluateSheet(unrefRows, defaultSettings, fixedRates);
     expect(unrefRes[0].isAutoVarReferenced).toBe(false);
 
-    const invalidRows = makeRows([
-      'ans2 + 10',
-      '5 * 5',
-      { text: '100', autoVar: 'ans2' },
-    ]);
+    const invalidRows = makeRows(['ans2 + 10', '5 * 5', { text: '100', autoVar: 'ans2' }]);
     const invalidRes = evaluateSheet(invalidRows, defaultSettings, fixedRates);
     expect(invalidRes[0].value).toBeNull();
     expect(invalidRes[0].refError).toContain('ans2');
@@ -191,17 +190,18 @@ describe('on/c Numi evaluation engine', () => {
       defaultCurrency: 'SEK',
     };
     expect(
-      formatCompactCalcValue({ kind: 'currency', amount: 22_481_467_602.93, currency: 'SEK' }, sekSettings)
+      formatCompactCalcValue(
+        { kind: 'currency', amount: 22_481_467_602.93, currency: 'SEK' },
+        sekSettings
+      )
     ).toBe('22.48B SEK');
     expect(
       formatCompactCalcValue({ kind: 'currency', amount: 1_500_000, currency: 'USD' }, sekSettings)
     ).toBe('$1.5M');
-    expect(
-      formatCompactCalcValue({ kind: 'number', amount: 1_390_000 }, sekSettings)
-    ).toBe('1.39M');
-    expect(
-      formatCompactCalcValue({ kind: 'number', amount: 420 }, sekSettings)
-    ).toBeNull();
+    expect(formatCompactCalcValue({ kind: 'number', amount: 1_390_000 }, sekSettings)).toBe(
+      '1.39M'
+    );
+    expect(formatCompactCalcValue({ kind: 'number', amount: 420 }, sekSettings)).toBeNull();
   });
 
   it('evaluates Numi percentage expressions and variables', () => {
@@ -284,11 +284,7 @@ describe('on/c Numi evaluation engine', () => {
   });
 
   it('handles natural-language descriptive words like Numi (e.g. 2 singel + 0.7 gul)', () => {
-    const rows = makeRows([
-      '2 singel + 0.7 gul + 0.7 vitsvart',
-      'har 32',
-      'typoVar + 5',
-    ]);
+    const rows = makeRows(['2 singel + 0.7 gul + 0.7 vitsvart', 'har 32', 'typoVar + 5']);
     const res = evaluateSheet(rows, defaultSettings, fixedRates);
     expect(res[0].formatted).toBe('3.4');
     expect(res[1].formatted).toBe('32');
@@ -296,14 +292,7 @@ describe('on/c Numi evaluation engine', () => {
   });
 
   it('evaluates quick-insert math symbols (°, √, ∛, ², ³, ‰, ⊕) and preserves m² area units', () => {
-    const rows = makeRows([
-      '12²',
-      '4³',
-      '∛27',
-      '25‰ of 1000',
-      'sin 30°',
-      '10 m² in sq ft',
-    ]);
+    const rows = makeRows(['12²', '4³', '∛27', '25‰ of 1000', 'sin 30°', '10 m² in sq ft']);
     const res = evaluateSheet(rows, defaultSettings, fixedRates);
     expect(res[0].formatted).toBe('144');
     expect(res[1].formatted).toBe('64');
@@ -382,9 +371,7 @@ describe('on/c Numi evaluation engine', () => {
     expect(resolveTabTitle(makeRows(['1 + 2']), '#k4m', undefined, false)).toBe('#k4m');
 
     // Custom manual title overrides auto-title until cleared
-    expect(
-      resolveTabTitle(makeRows(['# Trip Budget']), '#k4m', 'Q4 Taxes', true)
-    ).toBe('Q4 Taxes');
+    expect(resolveTabTitle(makeRows(['# Trip Budget']), '#k4m', 'Q4 Taxes', true)).toBe('Q4 Taxes');
 
     // Migrates duplicate legacy `Sheet 2` tabs to unique 3-char IDs or Line-1 titles
     const migrated = normalizeLoadedTabs([
@@ -426,13 +413,7 @@ describe('on/c Numi evaluation engine', () => {
     expect(buildExportFilename('#k4m', 'md')).toBe('sheet-k4m.md');
     expect(buildExportFilename('Trip Budget / Q4', 'md')).toBe('Trip Budget - Q4.md');
 
-    const rows = makeRows([
-      '# Trip Budget',
-      'Flight: $420',
-      'Hotel: $280',
-      '---',
-      'sum + 10%',
-    ]);
+    const rows = makeRows(['# Trip Budget', 'Flight: $420', 'Hotel: $280', '---', 'sum + 10%']);
     const evalRows = evaluateSheet(rows, defaultSettings, fixedRates);
     const totalText = computeSheetTotalText(evalRows, defaultSettings, fixedRates);
     expect(totalText).toBe('$1,470');
@@ -527,8 +508,12 @@ describe('on/c Numi evaluation engine', () => {
     expect(resolveInitialAppVersion()).toMatch(/^\d+\.\d+\.\d+/);
 
     expect(UPDATE_CHECK_INTERVAL_MS).toBe(6 * 60 * 60 * 1_000);
-    expect(buildReleasePageUrl('1.3.2')).toBe('https://github.com/mj0lken/on-c/releases/tag/v1.3.2');
-    expect(buildReleasePageUrl('v1.3.2')).toBe('https://github.com/mj0lken/on-c/releases/tag/v1.3.2');
+    expect(buildReleasePageUrl('1.3.2')).toBe(
+      'https://github.com/mj0lken/on-c/releases/tag/v1.3.2'
+    );
+    expect(buildReleasePageUrl('v1.3.2')).toBe(
+      'https://github.com/mj0lken/on-c/releases/tag/v1.3.2'
+    );
     expect(buildReleasePageUrl(null)).toBe('https://github.com/mj0lken/on-c/releases/latest');
     expect(buildReleasePageUrl('../evil')).toBe('https://github.com/mj0lken/on-c/releases/latest');
 
@@ -542,7 +527,11 @@ describe('on/c Numi evaluation engine', () => {
   });
 
   it('progressively compacts large and decimal values to fit narrow answer columns', () => {
-    const sekSettings: CalculatorSettings = { ...defaultSettings, defaultCurrency: 'SEK', precision: 2 };
+    const sekSettings: CalculatorSettings = {
+      ...defaultSettings,
+      defaultCurrency: 'SEK',
+      precision: 2,
+    };
     const bigSek = { kind: 'currency' as const, amount: 22_481_467_602.93, currency: 'SEK' };
     expect(formatCompactCalcValue(bigSek, sekSettings)).toBe('22.48B SEK');
     expect(formatCompactCalcValue(bigSek, sekSettings, 10)).toBe('22.48B SEK');
@@ -623,11 +612,7 @@ describe('on/c Numi evaluation engine', () => {
     expect(redefined[3].formatted).toBe('31');
 
     // 3. Self-reference on only defining row -> FutureReferenceError on row 0, no bogus error on row 1
-    const selfRef = evaluateSheet(
-      makeRows(['y = y + 1', 'y + 5']),
-      defaultSettings,
-      fixedRates
-    );
+    const selfRef = evaluateSheet(makeRows(['y = y + 1', 'y + 5']), defaultSettings, fixedRates);
     expect(selfRef[0].refError).toContain('y');
     expect(selfRef[1].refError).toBeUndefined();
     expect(selfRef[1].value).toBeNull();
@@ -747,5 +732,168 @@ describe('on/c Numi evaluation engine', () => {
     );
     expect(invalidTzInfo.isExpired).toBe(false);
     expect(invalidTzInfo.isoRemaining).toBe('P7D');
+
+    // WeakMap memoization invalidates if archivedAtEpochMs or archivedTimeZone changes
+    const mutableEntry = {
+      archiveId: 'arc-memo',
+      tab: sampleTab,
+      archivedAtEpochMs: Date.parse('2026-05-01T12:00:00Z'),
+      archivedTimeZone: 'UTC',
+    };
+    const exp7 = getArchiveExpiresEpochMs(mutableEntry, 7);
+    expect(exp7).toBe(Date.parse('2026-05-08T12:00:00Z'));
+    expect(isArchiveEntryExpired(mutableEntry, 7, exp7 - 1)).toBe(false);
+    expect(isArchiveEntryExpired(mutableEntry, 7, exp7)).toBe(true);
+
+    mutableEntry.archivedAtEpochMs = Date.parse('2026-05-02T12:00:00Z');
+    expect(getArchiveExpiresEpochMs(mutableEntry, 7)).toBe(Date.parse('2026-05-09T12:00:00Z'));
+
+    mutableEntry.archivedTimeZone = 'America/New_York';
+    expect(getArchiveExpiresEpochMs(mutableEntry, 7)).toBe(Date.parse('2026-05-09T12:00:00Z'));
+  });
+});
+
+describe('SheetEvalSession incremental evaluation & highlightLine cache', () => {
+  const rates = getInitialRates(false).rates;
+
+  function makeSeededRng(seed: number): () => number {
+    let s = seed >>> 0;
+    return () => {
+      s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+      return s / 0x100000000;
+    };
+  }
+
+  it('matches fresh evaluateSheet identically across 250 randomized edits, insertions, deletions, and setting changes', () => {
+    const rng = makeSeededRng(0xc0ffee42);
+    const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rng() * arr.length)];
+    const snippets = [
+      '',
+      '---',
+      '# Section',
+      '// comment note',
+      '/units',
+      '10 + 25',
+      'ans * 2',
+      'sum',
+      'avg',
+      'x = 12',
+      'y = x + 5',
+      'm = 100',
+      'm + 5',
+      'x + y',
+      'z + 1',
+      'z = 99',
+      'ans1 + 10',
+      'ans2 * 3',
+      'Flight: $420 in EUR',
+      'Hotel: 2 000 SEK in EUR',
+      'sin 30°',
+      '100 + 20% discount',
+    ];
+
+    let nextId = 1;
+    let rows: SheetRow[] = Array.from({ length: 45 }, (_, idx) => ({
+      id: `fuzz-${nextId++}`,
+      text: snippets[idx % snippets.length],
+      autoVar: idx === 5 ? 'ans1' : idx === 20 ? 'ans2' : undefined,
+    }));
+
+    let settings: CalculatorSettings = { ...DEFAULT_SETTINGS };
+    let currentRates = rates;
+    let now = new Date('2026-06-15T12:00:00Z');
+    const session = new SheetEvalSession();
+
+    expect(session.evaluate(rows, settings, currentRates, now)).toEqual(
+      evaluateSheet(rows, settings, currentRates, now)
+    );
+
+    for (let step = 0; step < 250; step++) {
+      const action = rng();
+      if (action < 0.45 && rows.length > 0) {
+        // Edit a single row (preserves object identity of all other rows)
+        const idx = Math.floor(rng() * rows.length);
+        const nextRows = rows.slice();
+        const prev = nextRows[idx];
+        nextRows[idx] = {
+          ...prev,
+          text: pick(snippets),
+          autoVar: rng() < 0.08 ? pick(['ans1', 'ans2', undefined]) : prev.autoVar,
+        };
+        rows = nextRows;
+      } else if (action < 0.65 && rows.length < 90) {
+        // Insert a row at random position
+        const idx = Math.floor(rng() * (rows.length + 1));
+        const nextRows = rows.slice();
+        nextRows.splice(idx, 0, {
+          id: `fuzz-${nextId++}`,
+          text: pick(snippets),
+        });
+        rows = nextRows;
+      } else if (action < 0.8 && rows.length > 1) {
+        // Delete a row (including tail deletions)
+        const idx = rng() < 0.3 ? rows.length - 1 : Math.floor(rng() * rows.length);
+        const nextRows = rows.slice();
+        nextRows.splice(idx, 1);
+        rows = nextRows;
+      } else if (action < 0.9) {
+        // Toggle evaluation-relevant or UI-only setting
+        settings = {
+          ...settings,
+          defaultCurrency: pick(['USD', 'EUR', 'SEK']),
+          precision: pick([2, 4]),
+          angleUnit: pick(['deg', 'rad']),
+          thousandsSeparator: pick(['space', 'comma', 'none']),
+          theme: pick(['dark', 'light']),
+        };
+      } else if (action < 0.95) {
+        // New rates reference
+        currentRates = { ...rates, EUR: 0.9 + (step % 5) * 0.01 };
+      } else {
+        // Advance `now`
+        now = new Date(now.getTime() + 86_400_000);
+      }
+
+      const incremental = session.evaluate(rows, settings, currentRates, now);
+      const fresh = evaluateSheet(rows, settings, currentRates, now);
+      expect(incremental).toEqual(fresh);
+    }
+  });
+
+  it('clones prefix rows instead of mutating cached EvaluatedRow objects in place', () => {
+    const session = new SheetEvalSession();
+    const row0: SheetRow = { id: 'r0', text: '100', autoVar: 'ans1' };
+    const row1: SheetRow = { id: 'r1', text: '' };
+    const first = session.evaluate([row0, row1], DEFAULT_SETTINGS, rates);
+    expect(first[0].isLatestAns).toBe(true);
+    expect(first[0].isAutoVarReferenced).toBe(false);
+
+    // Edit row 1 to reference ans1; row 0's previous snapshot must NOT be mutated in place
+    const second = session.evaluate(
+      [row0, { id: 'r1', text: 'ans1 + 50' }],
+      DEFAULT_SETTINGS,
+      rates
+    );
+    expect(first[0].isLatestAns).toBe(true);
+    expect(first[0].isAutoVarReferenced).toBe(false);
+    expect(second[0].isLatestAns).toBe(false);
+    expect(second[0].isAutoVarReferenced).toBe(true);
+    expect(second[1].isLatestAns).toBe(true);
+  });
+
+  it('invalidates highlightLine cache accurately when known variables change and handles LRU variants', () => {
+    const withoutVar = highlightLine('m + 5', new Set(), 'USD');
+    expect(withoutVar[0]).toMatchObject({ type: 'unit', text: 'm' });
+
+    const withVar = highlightLine('m + 5', new Set(['m']), 'USD');
+    expect(withVar[0]).toMatchObject({ type: 'variable', text: 'm' });
+
+    // Switching back hits the non-variable variant cleanly
+    const backWithoutVar = highlightLine('m + 5', new Set(), 'USD');
+    expect(backWithoutVar[0]).toMatchObject({ type: 'unit', text: 'm' });
+
+    // Mixed-case variable in knownVariables is respected
+    const withMixed = highlightLine('MyVar + 1', new Set(['MyVar']), 'USD');
+    expect(withMixed[0]).toMatchObject({ type: 'variable', text: 'MyVar' });
   });
 });

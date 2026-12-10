@@ -1,5 +1,12 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CURRENCIES, CurrencyInfo, getCurrencyInfo, hydrateAllCurrencies } from '../engine/currencies';
+import {
+  CURRENCIES,
+  type CurrencyInfo,
+  getCurrencyInfo,
+  hydrateAllCurrencies,
+} from '../engine/currencies';
+import { filterBySearchTerms } from '../utils/searchFilter';
+import { PanelSearchBar } from './PanelSearchBar';
 
 /** Group 1: the big ones, with SEK at the bottom. */
 const MAJOR_CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'CNY', 'CHF', 'CAD', 'AUD', 'SEK'];
@@ -9,9 +16,29 @@ const CRYPTO_CURRENCIES = ['BTC', 'ETH', 'SOL'];
 
 /** Group 3: other commonly used currencies (rough global usage order). */
 const COMMON_CURRENCIES = [
-  'NOK', 'DKK', 'NZD', 'HKD', 'SGD', 'INR', 'KRW', 'BRL', 'MXN', 'ZAR',
-  'PLN', 'CZK', 'HUF', 'ISK', 'TRY', 'ILS', 'AED', 'SAR', 'THB', 'TWD',
-  'PHP', 'IDR', 'MYR',
+  'NOK',
+  'DKK',
+  'NZD',
+  'HKD',
+  'SGD',
+  'INR',
+  'KRW',
+  'BRL',
+  'MXN',
+  'ZAR',
+  'PLN',
+  'CZK',
+  'HUF',
+  'ISK',
+  'TRY',
+  'ILS',
+  'AED',
+  'SAR',
+  'THB',
+  'TWD',
+  'PHP',
+  'IDR',
+  'MYR',
 ];
 
 const PINNED = [...MAJOR_CURRENCIES, ...CRYPTO_CURRENCIES, ...COMMON_CURRENCIES];
@@ -64,13 +91,10 @@ const CurrencyBrowserInner: React.FC<CurrencyBrowserProps> = ({ id, value, onCha
     [isPopoverOpen, catalogVersion]
   );
 
-  const filtered = useMemo(() => {
-    if (!isPopoverOpen) return [];
-    const q = query.trim().toLowerCase();
-    if (!q) return sorted;
-    const terms = q.split(/\s+/);
-    return sorted.filter((c) => terms.every((term) => c.searchText.includes(term)));
-  }, [isPopoverOpen, query, sorted]);
+  const filtered = useMemo(
+    () => (isPopoverOpen ? filterBySearchTerms(sorted, query, (c) => c.searchText) : []),
+    [isPopoverOpen, query, sorted]
+  );
 
   const selectedCode = value.toUpperCase();
   const activeCurrency = getCurrencyInfo(selectedCode);
@@ -149,40 +173,32 @@ const CurrencyBrowserInner: React.FC<CurrencyBrowserProps> = ({ id, value, onCha
         aria-expanded={isPopoverOpen}
         aria-controls={popoverId}
         aria-label={`${triggerLabel} — Default currency: ${activeCurrency ? `${activeCurrency.name} (${activeCurrency.code})` : selectedCode}`}
-        {...({ popovertarget: popoverId } as React.ButtonHTMLAttributes<HTMLButtonElement>)}
+        popoverTarget={popoverId}
       >
         {triggerLabel}
       </button>
       <div
         ref={popoverRef}
         id={popoverId}
-        className="symbol-more-popover currency-browser-popover"
+        className="calc-popover symbol-more-popover currency-browser-popover"
+        data-calc-surface=""
         aria-label="Choose default currency"
-        {...({ popover: 'auto' } as React.HTMLAttributes<HTMLDivElement>)}
+        popover="auto"
       >
-        <search className="symbol-search-wrap">
-          <svg className="symbol-search-icon" width="12" height="12" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.8" />
-            <path d="M13.5 13.5L17 17" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          </svg>
-          <input
-            ref={searchInputRef}
-            type="text"
-            spellCheck={false}
-            autoComplete="off"
-            className="symbol-search-input"
-            placeholder="Search currencies (sek, yen, franc)…"
-            aria-label="Search currencies"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && filtered.length > 0) {
-                e.preventDefault();
-                selectCurrency(filtered[0].code);
-              }
-            }}
-          />
-        </search>
+        <PanelSearchBar
+          inputRef={searchInputRef}
+          query={query}
+          onQueryChange={setQuery}
+          placeholder="Search currencies (sek, yen, franc)…"
+          inputAriaLabel="Search currencies"
+          clearAriaLabel="Clear currency search"
+          onInputKeyDown={(e) => {
+            if (e.key === 'Enter' && filtered.length > 0) {
+              e.preventDefault();
+              selectCurrency(filtered[0].code);
+            }
+          }}
+        />
         <ul className="symbol-list" aria-label="Supported currencies" tabIndex={0}>
           {!isPopoverOpen ? null : filtered.length === 0 ? (
             <li className="symbol-empty">No matching currency</li>
@@ -190,7 +206,10 @@ const CurrencyBrowserInner: React.FC<CurrencyBrowserProps> = ({ id, value, onCha
             filtered.map((c) => {
               const isSelected = c.code === selectedCode;
               return (
-                <li key={c.code} className={!query && GROUP_ENDS.has(c.code) ? 'is-group-end' : undefined}>
+                <li
+                  key={c.code}
+                  className={!query && GROUP_ENDS.has(c.code) ? 'is-group-end' : undefined}
+                >
                   <button
                     type="button"
                     className={`symbol-list-item currency-option-row ${isSelected ? 'is-selected' : ''}`}

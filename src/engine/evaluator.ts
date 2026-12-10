@@ -1,4 +1,4 @@
-import {
+import type {
   CalcValue,
   CalculatorSettings,
   EvaluatedRow,
@@ -6,32 +6,29 @@ import {
   ThousandsSeparator,
 } from '../types';
 import { convertCurrency, getCurrencyInfo, resolveCurrency } from './currencies';
+import {
+  AGGREGATE_FUNCTIONS,
+  ASCII_CONSTANTS,
+  DATE_KEYWORDS,
+  PREPOSITION_KEYWORDS,
+  REF_KEYWORDS,
+} from './lexicon';
 import { evaluateExpressionString, FutureReferenceError } from './parser';
-import { highlightLine, isCharCommand, isHelpCommand, isSeparatorLine, isUnitsCommand } from './tokenizer';
+import {
+  highlightLine,
+  isCharCommand,
+  isHelpCommand,
+  isSeparatorLine,
+  isUnitsCommand,
+} from './tokenizer';
 import { resolveUnit, UNITS_BY_ID } from './units';
 
 const RESERVED_VAR_NAMES = new Set([
-  'ans',
-  'prev',
-  'sum',
-  'total',
-  'avg',
-  'average',
-  'mean',
-  'pi',
-  'e',
-  'tau',
-  'phi',
-  'in',
-  'to',
-  'as',
-  'of',
-  'off',
-  'on',
-  'today',
-  'now',
-  'tomorrow',
-  'yesterday',
+  ...REF_KEYWORDS,
+  ...AGGREGATE_FUNCTIONS,
+  ...ASCII_CONSTANTS,
+  ...PREPOSITION_KEYWORDS,
+  ...DATE_KEYWORDS,
 ]);
 
 function applyThousands(intPart: string, sep: ThousandsSeparator): string {
@@ -185,7 +182,11 @@ export function formatCompactCalcValue(
 
     const scaled = abs / divisor;
     const startDec = Math.min(2, Math.max(0, settings.precision));
-    let best = formatValueWithUnit(val, formatNumberRaw(scaled, startDec, 'none', 0) + suffix, sign);
+    let best = formatValueWithUnit(
+      val,
+      formatNumberRaw(scaled, startDec, 'none', 0) + suffix,
+      sign
+    );
     if (maxChars === undefined || best.length <= maxChars) return best;
 
     for (let dec = startDec - 1; dec >= 0; dec -= 1) {
@@ -231,69 +232,62 @@ function extractAssignmentOrLabel(codePart: string): {
   return { exprText: codePart };
 }
 
-export function evaluateSheet(
-  rows: SheetRow[],
-  settings: CalculatorSettings,
-  rates: Record<string, number>,
-  now?: Date
-): EvaluatedRow[] {
-  // Pre-collect row-defined variables (`autoVar` and `assignedVar`) with their last defining
-  // row index so we can strictly block backward/forward references in O(1) per variable.
-  const lastDefRow = new Map<string, number>();
-
-  for (let idx = 0; idx < rows.length; idx++) {
-    const r = rows[idx];
-    if (r.autoVar) {
-      lastDefRow.set(r.autoVar.toLowerCase(), idx);
-    }
-    const clean = stripInlineComment(r.text);
-    const { assignedVar } = extractAssignmentOrLabel(clean);
-    if (assignedVar) {
-      lastDefRow.set(assignedVar.toLowerCase(), idx);
+function extractRowDeclaredVars(row: SheetRow): readonly string[] {
+  const decls: string[] = [];
+  if (row.autoVar) {
+    decls.push(row.autoVar.toLowerCase());
+  }
+  const clean = stripInlineComment(row.text);
+  const { assignedVar } = extractAssignmentOrLabel(clean);
+  if (assignedVar) {
+    const lower = assignedVar.toLowerCase();
+    if (!decls.includes(lower)) {
+      decls.push(lower);
     }
   }
+  return decls;
+}
 
-  const results: EvaluatedRow[] = [];
-  const activeVars = new Map<string, CalcValue>();
-  const knownHighlightVars = new Set<string>();
-  let knownVarsKey = '';
-  const referencedAutoVars = new Set<string>();
-  let runningAns: CalcValue | null = null;
-  let lastOutputRowIdx = -1;
+interface EvalRowState {
+  activeVars: Map<string, CalcValue>;
+  knownHighlightVars: Set<string>;
+  forbiddenFutureVars: Set<string>;
+  lastDefRow: Map<string, number>;
+  runningAns: CalcValue | null;
+  lastOutputRowIdx: number;
+  currentBlockValues: CalcValue[];
+}
 
-  // Maintain `forbiddenFutureVars` incrementally in O(1) per row:
-  // a variable is forbidden at row `i` iff it is not yet in `activeVars` and its last definition is `>= i`.
-  const forbiddenFutureVars = new Set<string>(lastDefRow.keys());
-
+function evaluateSingleRow(
+  row: SheetRow,
+  i: number,
+  settings: CalculatorSettings,
+  rates: Record<string, number>,
+  now: Date | undefined,
+  state: EvalRowState
+): { evaluatedRow: EvaluatedRow; matchedAutoRefs: readonly string[] } {
   const expireRowVarIfLast = (name: string | undefined, rowIdx: number) => {
     if (!name) return;
     const key = name.toLowerCase();
-    if (lastDefRow.get(key) === rowIdx) {
-      forbiddenFutureVars.delete(key);
+    if (state.lastDefRow.get(key) === rowIdx) {
+      state.forbiddenFutureVars.delete(key);
     }
   };
 
   const registerKnownHighlightVar = (name: string) => {
-    const lower = name.toLowerCase();
-    if (!knownHighlightVars.has(lower)) {
-      knownHighlightVars.add(lower);
-      knownVarsKey = knownVarsKey ? `${knownVarsKey},${lower}` : lower;
-    }
+    state.knownHighlightVars.add(name.toLowerCase());
   };
 
-  // Maintain current contiguous block values incrementally in O(1) per row.
-  let currentBlockValues: CalcValue[] = [];
-  const getBlockValues = (): CalcValue[] => currentBlockValues;
+  const getBlockValues = (): CalcValue[] => state.currentBlockValues;
 
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const raw = row.text;
-    const trimmed = raw.trim();
+  const raw = row.text;
+  const trimmed = raw.trim();
 
-    if (trimmed.length === 0) {
-      currentBlockValues = [];
-      expireRowVarIfLast(row.autoVar, i);
-      results.push({
+  if (trimmed.length === 0) {
+    state.currentBlockValues = [];
+    expireRowVarIfLast(row.autoVar, i);
+    return {
+      evaluatedRow: {
         rowId: row.id,
         lineIndex: i,
         kind: 'empty',
@@ -302,14 +296,16 @@ export function evaluateSheet(
         autoVar: row.autoVar,
         isLatestAns: false,
         highlights: [],
-      });
-      continue;
-    }
+      },
+      matchedAutoRefs: [],
+    };
+  }
 
-    if (isSeparatorLine(raw)) {
-      // Purely visual separator: does NOT alter `runningAns` or variables!
-      expireRowVarIfLast(row.autoVar, i);
-      results.push({
+  if (isSeparatorLine(raw)) {
+    // Purely visual separator: does NOT alter `runningAns` or variables!
+    expireRowVarIfLast(row.autoVar, i);
+    return {
+      evaluatedRow: {
         rowId: row.id,
         lineIndex: i,
         kind: 'separator',
@@ -317,14 +313,16 @@ export function evaluateSheet(
         formatted: null,
         autoVar: row.autoVar,
         isLatestAns: false,
-        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey),
-      });
-      continue;
-    }
+        highlights: highlightLine(raw, state.knownHighlightVars, settings.defaultCurrency),
+      },
+      matchedAutoRefs: [],
+    };
+  }
 
-    if (isHelpCommand(raw) || isUnitsCommand(raw) || isCharCommand(raw)) {
-      expireRowVarIfLast(row.autoVar, i);
-      results.push({
+  if (isHelpCommand(raw) || isUnitsCommand(raw) || isCharCommand(raw)) {
+    expireRowVarIfLast(row.autoVar, i);
+    return {
+      evaluatedRow: {
         rowId: row.id,
         lineIndex: i,
         kind: 'command',
@@ -336,15 +334,17 @@ export function evaluateSheet(
             : 'Open Help ↵',
         autoVar: row.autoVar,
         isLatestAns: false,
-        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey),
-      });
-      continue;
-    }
+        highlights: highlightLine(raw, state.knownHighlightVars, settings.defaultCurrency),
+      },
+      matchedAutoRefs: [],
+    };
+  }
 
-    if (trimmed.startsWith('#')) {
-      currentBlockValues = [];
-      expireRowVarIfLast(row.autoVar, i);
-      results.push({
+  if (trimmed.startsWith('#')) {
+    state.currentBlockValues = [];
+    expireRowVarIfLast(row.autoVar, i);
+    return {
+      evaluatedRow: {
         rowId: row.id,
         lineIndex: i,
         kind: 'heading',
@@ -352,14 +352,16 @@ export function evaluateSheet(
         formatted: null,
         autoVar: row.autoVar,
         isLatestAns: false,
-        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey),
-      });
-      continue;
-    }
+        highlights: highlightLine(raw, state.knownHighlightVars, settings.defaultCurrency),
+      },
+      matchedAutoRefs: [],
+    };
+  }
 
-    if (trimmed.startsWith('//')) {
-      expireRowVarIfLast(row.autoVar, i);
-      results.push({
+  if (trimmed.startsWith('//')) {
+    expireRowVarIfLast(row.autoVar, i);
+    return {
+      evaluatedRow: {
         rowId: row.id,
         lineIndex: i,
         kind: 'comment',
@@ -367,100 +369,103 @@ export function evaluateSheet(
         formatted: null,
         autoVar: row.autoVar,
         isLatestAns: false,
-        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey),
-      });
-      continue;
-    }
+        highlights: highlightLine(raw, state.knownHighlightVars, settings.defaultCurrency),
+      },
+      matchedAutoRefs: [],
+    };
+  }
 
-    const codePart = stripInlineComment(raw);
-    const { assignedVar, exprText } = extractAssignmentOrLabel(codePart);
+  const codePart = stripInlineComment(raw);
+  const { assignedVar, exprText } = extractAssignmentOrLabel(codePart);
 
-    // Record any active `ansN` autoVars referenced by this row's expression (even while mid-typing)
-    const refTokens = exprText.match(/\bans\d+\b/gi);
-    if (refTokens) {
-      for (const tok of refTokens) {
-        const key = tok.toLowerCase();
-        if (activeVars.has(key)) {
-          referencedAutoVars.add(key);
-        }
+  // Record any active `ansN` autoVars referenced by this row's expression (even while mid-typing)
+  const matchedAutoRefs: string[] = [];
+  const refTokens = exprText.match(/\bans\d+\b/gi);
+  if (refTokens) {
+    for (const tok of refTokens) {
+      const key = tok.toLowerCase();
+      if (state.activeVars.has(key) && !matchedAutoRefs.includes(key)) {
+        matchedAutoRefs.push(key);
       }
     }
+  }
 
-    let evaluated: CalcValue | null = null;
-    let refError: string | undefined;
+  let evaluated: CalcValue | null = null;
+  let refError: string | undefined;
 
-    try {
-      evaluated = evaluateExpressionString(exprText, {
-        ans: runningAns,
-        variables: activeVars,
-        forbiddenFutureVars,
-        getBlockValues,
-        rates,
-        defaultCurrency: settings.defaultCurrency,
-        angleUnit: settings.angleUnit,
-        now,
-      });
+  try {
+    evaluated = evaluateExpressionString(exprText, {
+      ans: state.runningAns,
+      variables: state.activeVars,
+      forbiddenFutureVars: state.forbiddenFutureVars,
+      getBlockValues,
+      rates,
+      defaultCurrency: settings.defaultCurrency,
+      angleUnit: settings.angleUnit,
+      now,
+    });
 
-      // Numi-style trailing descriptive noun fallback: e.g. `ans - 5% discount` or `$120 / 4 people`
-      // Never strip a known unit/currency or a failed conversion target (`... in/to/as <target>`).
-      if (!evaluated) {
-        const trailingMatch = /\s+([A-Za-z]{2,})\s*$/.exec(exprText);
-        const trailingWord = trailingMatch?.[1] ?? '';
-        const strippedTrailingWord = trailingMatch
-          ? exprText.slice(0, trailingMatch.index)
-          : exprText;
-        if (
-          trailingWord &&
-          !resolveUnit(trailingWord) &&
-          !resolveCurrency(trailingWord, settings.defaultCurrency) &&
-          !/\b(?:in|to|as)\s*$/i.test(strippedTrailingWord) &&
-          /[0-9%$€£¥+\-*/^()]/.test(strippedTrailingWord)
-        ) {
-          evaluated = evaluateExpressionString(strippedTrailingWord, {
-            ans: runningAns,
-            variables: activeVars,
-            forbiddenFutureVars,
-            getBlockValues,
-            rates,
-            defaultCurrency: settings.defaultCurrency,
-            angleUnit: settings.angleUnit,
-            now,
-          });
-        }
-      }
-    } catch (err) {
-      if (err instanceof FutureReferenceError) {
-        refError = err.message;
+    // Numi-style trailing descriptive noun fallback: e.g. `ans - 5% discount` or `$120 / 4 people`
+    // Never strip a known unit/currency or a failed conversion target (`... in/to/as <target>`).
+    if (!evaluated) {
+      const trailingMatch = /\s+([A-Za-z]{2,})\s*$/.exec(exprText);
+      const trailingWord = trailingMatch?.[1] ?? '';
+      const strippedTrailingWord = trailingMatch
+        ? exprText.slice(0, trailingMatch.index)
+        : exprText;
+      if (
+        trailingWord &&
+        !resolveUnit(trailingWord) &&
+        !resolveCurrency(trailingWord, settings.defaultCurrency) &&
+        !/\b(?:in|to|as)\s*$/i.test(strippedTrailingWord) &&
+        /[0-9%$€£¥+\-*/^()]/.test(strippedTrailingWord)
+      ) {
+        evaluated = evaluateExpressionString(strippedTrailingWord, {
+          ans: state.runningAns,
+          variables: state.activeVars,
+          forbiddenFutureVars: state.forbiddenFutureVars,
+          getBlockValues,
+          rates,
+          defaultCurrency: settings.defaultCurrency,
+          angleUnit: settings.angleUnit,
+          now,
+        });
       }
     }
-
-    if (evaluated) {
-      runningAns = evaluated;
-      lastOutputRowIdx = i;
-      currentBlockValues.push(evaluated);
-
-      if (assignedVar) {
-        const lowerAssigned = assignedVar.toLowerCase();
-        activeVars.set(assignedVar, evaluated);
-        activeVars.set(lowerAssigned, evaluated);
-        forbiddenFutureVars.delete(lowerAssigned);
-        registerKnownHighlightVar(assignedVar);
-      }
-      if (row.autoVar) {
-        const lowerAuto = row.autoVar.toLowerCase();
-        activeVars.set(row.autoVar, evaluated);
-        activeVars.set(lowerAuto, evaluated);
-        forbiddenFutureVars.delete(lowerAuto);
-        registerKnownHighlightVar(row.autoVar);
-      }
+  } catch (err) {
+    if (err instanceof FutureReferenceError) {
+      refError = err.message;
     }
+  }
 
-    expireRowVarIfLast(assignedVar, i);
-    expireRowVarIfLast(row.autoVar, i);
+  if (evaluated) {
+    state.runningAns = evaluated;
+    state.lastOutputRowIdx = i;
+    state.currentBlockValues.push(evaluated);
 
-    const highlights = highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey);
+    if (assignedVar) {
+      const lowerAssigned = assignedVar.toLowerCase();
+      state.activeVars.set(assignedVar, evaluated);
+      state.activeVars.set(lowerAssigned, evaluated);
+      state.forbiddenFutureVars.delete(lowerAssigned);
+      registerKnownHighlightVar(assignedVar);
+    }
+    if (row.autoVar) {
+      const lowerAuto = row.autoVar.toLowerCase();
+      state.activeVars.set(row.autoVar, evaluated);
+      state.activeVars.set(lowerAuto, evaluated);
+      state.forbiddenFutureVars.delete(lowerAuto);
+      registerKnownHighlightVar(row.autoVar);
+    }
+  }
 
-    results.push({
+  expireRowVarIfLast(assignedVar, i);
+  expireRowVarIfLast(row.autoVar, i);
+
+  const highlights = highlightLine(raw, state.knownHighlightVars, settings.defaultCurrency);
+
+  return {
+    evaluatedRow: {
       rowId: row.id,
       lineIndex: i,
       kind: 'expression',
@@ -471,11 +476,299 @@ export function evaluateSheet(
       isLatestAns: false,
       refError,
       highlights,
-    });
+    },
+    matchedAutoRefs,
+  };
+}
+
+const CHECKPOINT_STRIDE = 32;
+
+interface EvalCheckpoint {
+  index: number;
+  activeVars: Map<string, CalcValue>;
+  knownHighlightVars: Set<string>;
+  runningAns: CalcValue | null;
+  lastOutputRowIdx: number;
+  currentBlockValues: CalcValue[];
+}
+
+function captureCheckpoint(index: number, state: EvalRowState): EvalCheckpoint {
+  return {
+    index,
+    activeVars: new Map(state.activeVars),
+    knownHighlightVars: new Set(state.knownHighlightVars),
+    runningAns: state.runningAns,
+    lastOutputRowIdx: state.lastOutputRowIdx,
+    currentBlockValues: state.currentBlockValues.slice(),
+  };
+}
+
+/**
+ * Stateful incremental sheet evaluator that reuses immutable prefix rows and periodic
+ * checkpoints across edits while matching `evaluateSheet` output identically.
+ */
+export class SheetEvalSession {
+  private prevRows: SheetRow[] = [];
+  private prevResults: EvaluatedRow[] = [];
+  private rowDecls: Array<readonly string[]> = [];
+  private rowAutoRefs: Array<readonly string[]> = [];
+  private autoVarRefCounts = new Map<string, number>();
+  private periodicCheckpoints = new Map<number, EvalCheckpoint>();
+  private rollingCheckpoint: EvalCheckpoint | null = null;
+
+  private ratesRef: Record<string, number> | null = null;
+  private nowMs: number | null = null;
+  private defaultCurrency = '';
+  private angleUnit: CalculatorSettings['angleUnit'] = 'deg';
+  private precision = -1;
+  private thousandsSeparator: ThousandsSeparator = 'space';
+
+  reset(): void {
+    this.prevRows = [];
+    this.prevResults = [];
+    this.rowDecls = [];
+    this.rowAutoRefs = [];
+    this.autoVarRefCounts.clear();
+    this.periodicCheckpoints.clear();
+    this.rollingCheckpoint = null;
   }
 
-  if (lastOutputRowIdx >= 0) {
-    results[lastOutputRowIdx].isLatestAns = true;
+  evaluate(
+    rows: SheetRow[],
+    settings: CalculatorSettings,
+    rates: Record<string, number>,
+    now?: Date
+  ): EvaluatedRow[] {
+    const nextNowMs = now ? now.getTime() : null;
+    if (
+      this.ratesRef !== rates ||
+      this.nowMs !== nextNowMs ||
+      this.defaultCurrency !== settings.defaultCurrency ||
+      this.angleUnit !== settings.angleUnit ||
+      this.precision !== settings.precision ||
+      this.thousandsSeparator !== settings.thousandsSeparator
+    ) {
+      this.reset();
+      this.ratesRef = rates;
+      this.nowMs = nextNowMs;
+      this.defaultCurrency = settings.defaultCurrency;
+      this.angleUnit = settings.angleUnit;
+      this.precision = settings.precision;
+      this.thousandsSeparator = settings.thousandsSeparator;
+    }
+
+    const minLen = Math.min(this.prevRows.length, rows.length);
+    let dirtyIdx = 0;
+    while (dirtyIdx < minLen && this.prevRows[dirtyIdx] === rows[dirtyIdx]) {
+      dirtyIdx++;
+    }
+
+    if (
+      this.prevResults.length === rows.length &&
+      dirtyIdx === rows.length &&
+      rows.length === this.prevRows.length
+    ) {
+      return this.prevResults.map((r) => ({ ...r }));
+    }
+
+    const nextRowDecls: Array<readonly string[]> = this.rowDecls.slice(0, dirtyIdx);
+    for (let i = dirtyIdx; i < rows.length; i++) {
+      nextRowDecls.push(extractRowDeclaredVars(rows[i]));
+    }
+
+    let chosenCp: EvalCheckpoint | null = null;
+    if (this.prevRows.length > 0 && rows.length > 0) {
+      const maxStart = Math.min(dirtyIdx, rows.length - 1);
+      if (this.rollingCheckpoint && this.rollingCheckpoint.index <= maxStart) {
+        chosenCp = this.rollingCheckpoint;
+      }
+      const periodicIdx = Math.floor(maxStart / CHECKPOINT_STRIDE) * CHECKPOINT_STRIDE;
+      const periodicCp = this.periodicCheckpoints.get(periodicIdx);
+      if (periodicCp && (!chosenCp || periodicCp.index > chosenCp.index)) {
+        chosenCp = periodicCp;
+      }
+    }
+
+    let startIdx = chosenCp ? chosenCp.index : 0;
+
+    if (startIdx > 0) {
+      const oldSuffixVars = new Set<string>();
+      for (let i = startIdx; i < this.rowDecls.length; i++) {
+        for (const v of this.rowDecls[i]) oldSuffixVars.add(v);
+      }
+      const newSuffixVars = new Set<string>();
+      for (let i = startIdx; i < nextRowDecls.length; i++) {
+        for (const v of nextRowDecls[i]) newSuffixVars.add(v);
+      }
+      let suffixVarsMatch = oldSuffixVars.size === newSuffixVars.size;
+      if (suffixVarsMatch) {
+        for (const v of oldSuffixVars) {
+          if (!newSuffixVars.has(v)) {
+            suffixVarsMatch = false;
+            break;
+          }
+        }
+      }
+      if (!suffixVarsMatch) {
+        startIdx = 0;
+        chosenCp = null;
+      }
+    }
+
+    const lastDefRow = new Map<string, number>();
+    for (let i = startIdx; i < nextRowDecls.length; i++) {
+      for (const v of nextRowDecls[i]) {
+        lastDefRow.set(v, i);
+      }
+    }
+
+    const activeVars = chosenCp ? new Map(chosenCp.activeVars) : new Map<string, CalcValue>();
+    const knownHighlightVars = chosenCp ? new Set(chosenCp.knownHighlightVars) : new Set<string>();
+    const forbiddenFutureVars = new Set<string>();
+    for (const v of lastDefRow.keys()) {
+      if (!activeVars.has(v)) {
+        forbiddenFutureVars.add(v);
+      }
+    }
+
+    const state: EvalRowState = {
+      activeVars,
+      knownHighlightVars,
+      forbiddenFutureVars,
+      lastDefRow,
+      runningAns: chosenCp ? chosenCp.runningAns : null,
+      lastOutputRowIdx: chosenCp ? chosenCp.lastOutputRowIdx : -1,
+      currentBlockValues: chosenCp ? chosenCp.currentBlockValues.slice() : [],
+    };
+
+    if (startIdx === 0) {
+      this.autoVarRefCounts.clear();
+      this.rowAutoRefs = [];
+      this.periodicCheckpoints.clear();
+      this.rollingCheckpoint = null;
+    } else {
+      for (let i = startIdx; i < this.rowAutoRefs.length; i++) {
+        for (const key of this.rowAutoRefs[i]) {
+          const nextCount = (this.autoVarRefCounts.get(key) ?? 0) - 1;
+          if (nextCount <= 0) {
+            this.autoVarRefCounts.delete(key);
+          } else {
+            this.autoVarRefCounts.set(key, nextCount);
+          }
+        }
+      }
+      this.rowAutoRefs.length = startIdx;
+      for (const cpIdx of Array.from(this.periodicCheckpoints.keys())) {
+        if (cpIdx > startIdx) {
+          this.periodicCheckpoints.delete(cpIdx);
+        }
+      }
+      if (this.rollingCheckpoint && this.rollingCheckpoint.index > dirtyIdx) {
+        this.rollingCheckpoint = null;
+      }
+    }
+
+    const results: EvaluatedRow[] = new Array(rows.length);
+
+    for (let i = startIdx; i < rows.length; i++) {
+      if (i % CHECKPOINT_STRIDE === 0) {
+        this.periodicCheckpoints.set(i, captureCheckpoint(i, state));
+      }
+      if (i === dirtyIdx) {
+        this.rollingCheckpoint = captureCheckpoint(i, state);
+      }
+
+      const { evaluatedRow, matchedAutoRefs } = evaluateSingleRow(
+        rows[i],
+        i,
+        settings,
+        rates,
+        now,
+        state
+      );
+      this.rowAutoRefs[i] = matchedAutoRefs;
+      for (const key of matchedAutoRefs) {
+        this.autoVarRefCounts.set(key, (this.autoVarRefCounts.get(key) ?? 0) + 1);
+      }
+      results[i] = evaluatedRow;
+    }
+
+    for (let i = 0; i < startIdx; i++) {
+      const prevRow = this.prevResults[i];
+      const wantLatest = i === state.lastOutputRowIdx;
+      const wantRef = Boolean(
+        prevRow.autoVar &&
+          prevRow.value !== null &&
+          (this.autoVarRefCounts.get(prevRow.autoVar.toLowerCase()) ?? 0) > 0
+      );
+      results[i] = {
+        ...prevRow,
+        isLatestAns: wantLatest,
+        isAutoVarReferenced: wantRef,
+      };
+    }
+
+    for (let i = startIdx; i < rows.length; i++) {
+      const r = results[i];
+      r.isLatestAns = i === state.lastOutputRowIdx;
+      r.isAutoVarReferenced = Boolean(
+        r.autoVar &&
+          r.value !== null &&
+          (this.autoVarRefCounts.get(r.autoVar.toLowerCase()) ?? 0) > 0
+      );
+    }
+
+    this.prevRows = rows.slice();
+    this.prevResults = results.map((r) => ({ ...r }));
+    this.rowDecls = nextRowDecls;
+
+    return results;
+  }
+}
+
+export function evaluateSheet(
+  rows: SheetRow[],
+  settings: CalculatorSettings,
+  rates: Record<string, number>,
+  now?: Date
+): EvaluatedRow[] {
+  const lastDefRow = new Map<string, number>();
+
+  for (let idx = 0; idx < rows.length; idx++) {
+    for (const v of extractRowDeclaredVars(rows[idx])) {
+      lastDefRow.set(v, idx);
+    }
+  }
+
+  const results: EvaluatedRow[] = [];
+  const referencedAutoVars = new Set<string>();
+  const state: EvalRowState = {
+    activeVars: new Map<string, CalcValue>(),
+    knownHighlightVars: new Set<string>(),
+    forbiddenFutureVars: new Set<string>(lastDefRow.keys()),
+    lastDefRow,
+    runningAns: null,
+    lastOutputRowIdx: -1,
+    currentBlockValues: [],
+  };
+
+  for (let i = 0; i < rows.length; i++) {
+    const { evaluatedRow, matchedAutoRefs } = evaluateSingleRow(
+      rows[i],
+      i,
+      settings,
+      rates,
+      now,
+      state
+    );
+    for (const key of matchedAutoRefs) {
+      referencedAutoVars.add(key);
+    }
+    results.push(evaluatedRow);
+  }
+
+  if (state.lastOutputRowIdx >= 0) {
+    results[state.lastOutputRowIdx].isLatestAns = true;
   }
 
   for (const r of results) {

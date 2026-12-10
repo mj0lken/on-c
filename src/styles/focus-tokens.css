@@ -29,13 +29,13 @@
 }
 
 .calculator-theme-scope:is([data-calc-resolved='dark'], [data-calc-theme='dark']:not([data-calc-resolved]))
-  :is(.calc-face, .calc-side-wing, .calc-bottom-tray, .help-dialog, [popover].symbol-more-popover, [popover].export-menu-popover, [popover].help-info-popover, [popover].update-hint-popover) {
+  [data-calc-surface] {
   --focus-ring-color: var(--focus-ring-color-dark);
   --focus-ring-halo: var(--focus-ring-halo-dark);
 }
 
 .calculator-theme-scope:is([data-calc-resolved='light'], [data-calc-theme='light']:not([data-calc-resolved]))
-  :is(.calc-face, .calc-side-wing, .calc-bottom-tray, .help-dialog, [popover].symbol-more-popover, [popover].export-menu-popover, [popover].help-info-popover, [popover].update-hint-popover) {
+  [data-calc-surface] {
   --focus-ring-color: var(--focus-ring-color-light);
   --focus-ring-halo: var(--focus-ring-halo-light);
 }

@@ -1,4 +1,4 @@
-import {
+import type {
   ArchivedTab,
   ArchiveRetentionDays,
   CalculatorSettings,
@@ -7,11 +7,7 @@ import {
   ThemePreference,
 } from '../types';
 import { pruneExpiredArchives } from './archive';
-import {
-  generateUniqueShortCode,
-  normalizeLoadedTabs,
-  resolveTabTitle,
-} from './tabNaming';
+import { generateUniqueShortCode, normalizeLoadedTabs, resolveTabTitle } from './tabNaming';
 
 export const TABS_STORAGE_KEY = 'onc-tabs-v1';
 export const ACTIVE_TAB_KEY = 'onc-active-tab-v1';
@@ -20,8 +16,6 @@ export const SETTINGS_STORAGE_KEY = 'onc-settings-v1';
 export const CALC_COLOR_SCHEME_KEY = 'onc-calc-color-scheme';
 export const PAGE_COLOR_SCHEME_KEY = 'onc-page-color-scheme';
 export const APP_SIZE_STORAGE_KEY = 'onc-app-size-v1';
-export const VISITOR_EDITED_KEY = 'onc-visitor-edited-v1';
-export const TOUR_COMPLETED_KEY = 'onc-tour-completed-v1';
 
 export interface SavedAppSize {
   width: number;
@@ -79,25 +73,6 @@ export function createStarterTabs(): CalculatorTab[] {
   ];
 }
 
-export function hasSavedVisitorData(): boolean {
-  try {
-    return (
-      localStorage.getItem(VISITOR_EDITED_KEY) === '1' ||
-      localStorage.getItem(TOUR_COMPLETED_KEY) === '1'
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function markVisitorEdited(): void {
-  persistString(VISITOR_EDITED_KEY, '1');
-}
-
-export function markTourCompleted(): void {
-  persistString(TOUR_COMPLETED_KEY, '1');
-}
-
 function readOsPrefersMoreContrast(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-contrast: more)').matches
@@ -124,9 +99,7 @@ export function loadSavedSettings(): CalculatorSettings {
             ? parsed.fontWeight
             : DEFAULT_SETTINGS.fontWeight,
         fontDepth:
-          typeof parsed.fontDepth === 'boolean'
-            ? parsed.fontDepth
-            : DEFAULT_SETTINGS.fontDepth,
+          typeof parsed.fontDepth === 'boolean' ? parsed.fontDepth : DEFAULT_SETTINGS.fontDepth,
         answerColRatio:
           typeof parsed.answerColRatio === 'number'
             ? clampAnswerColRatio(parsed.answerColRatio)

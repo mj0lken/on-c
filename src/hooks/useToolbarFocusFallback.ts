@@ -1,4 +1,4 @@
-import { RefObject, useEffect } from 'react';
+import { type RefObject, useEffect } from 'react';
 
 /**
  * Installs a spec-aligned roving-tabindex keyboard fallback for `role="toolbar"` containers
@@ -6,9 +6,11 @@ import { RefObject, useEffect } from 'react';
  */
 export function useToolbarFocusFallback(
   containerRef: RefObject<HTMLElement | null>,
-  itemSelector: string
+  itemSelector: string,
+  enabled = true
 ): void {
   useEffect(() => {
+    if (!enabled) return;
     const bar = containerRef.current;
     if (!bar || (typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype)) {
       return;
@@ -72,5 +74,5 @@ export function useToolbarFocusFallback(
       bar.removeEventListener('focusin', handleFocusIn);
       bar.removeEventListener('keydown', handleKeyDown);
     };
-  }, [containerRef, itemSelector]);
+  }, [containerRef, itemSelector, enabled]);
 }

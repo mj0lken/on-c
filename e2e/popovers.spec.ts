@@ -1,4 +1,4 @@
-import { expect, Locator, Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 
 /** Fails if an overlay renders collapsed (the WebKit flex bugs we hit in the desktop app). */
 async function expectFullSize(overlay: Locator) {
@@ -28,13 +28,17 @@ test('/help opens full size, centered, without dimmed backdrop', async ({ page }
   const dialog = page.locator('dialog.help-dialog[open]');
   await expectFullSize(dialog);
   await expectInsideViewport(page, dialog);
-  const backdrop = await dialog.evaluate((el) => getComputedStyle(el, '::backdrop').backgroundColor);
+  const backdrop = await dialog.evaluate(
+    (el) => getComputedStyle(el, '::backdrop').backgroundColor
+  );
   expect(backdrop).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
   // results list actually renders rows
   expect(await dialog.locator('.help-results *').count()).toBeGreaterThan(5);
 });
 
-test('/char and /units open as dual side wings on wide viewports without covering input or closing on use', async ({ page }) => {
+test('/char and /units open as dual side wings on wide viewports without covering input or closing on use', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1200, height: 760 });
   await page.getByRole('button', { name: 'New sheet tab' }).click();
   const firstInput = page.locator('.expr-input').first();
@@ -122,7 +126,9 @@ for (const [label, selector, closeLabel] of [
   });
 }
 
-test('Tauri desktop runtime syncs side wing dimensions via set_side_wings_layout', async ({ page }) => {
+test('Tauri desktop runtime syncs side wing dimensions via set_side_wings_layout', async ({
+  page,
+}) => {
   const tauriPage = await page.context().newPage();
   await tauriPage.addInitScript(() => {
     const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
@@ -160,8 +166,12 @@ test('Tauri desktop runtime syncs side wing dimensions via set_side_wings_layout
     .poll(async () =>
       tauriPage.evaluate(() =>
         (
-          (window as unknown as Record<string, Array<{ cmd: string; args: Record<string, unknown> }>>)
-            .__WING_CALLS__ ?? []
+          (
+            window as unknown as Record<
+              string,
+              Array<{ cmd: string; args: Record<string, unknown> }>
+            >
+          ).__WING_CALLS__ ?? []
         )
           .filter((c) => c.cmd === 'set_side_wings_layout')
           .map((c) => c.args)
@@ -239,7 +249,9 @@ test('tab close × is rendered inside the tab pill and closes the tab', async ({
   await expect(tabs).toHaveCount(1);
 });
 
-test('settings currency picker changes default currency and auto-converts bare currencies', async ({ page }) => {
+test('settings currency picker changes default currency and auto-converts bare currencies', async ({
+  page,
+}) => {
   // Type 30EUR in a fresh tab (factory default currency is USD); auto-spaces to "30 EUR"
   await page.getByRole('button', { name: 'New sheet tab' }).click();
   const firstInput = page.locator('.expr-input').first();
@@ -265,9 +277,13 @@ test('settings currency picker changes default currency and auto-converts bare c
   await expect(firstResult).toContainText('SEK');
 });
 
-test('uses IBM Plex Mono medium, shows pixel size tooltips on S/M/L hover, and toggles weight & depth', async ({ page }) => {
+test('uses IBM Plex Mono medium, shows pixel size tooltips on S/M/L hover, and toggles weight & depth', async ({
+  page,
+}) => {
   const exprInput = page.locator('.calc-row:not(.is-heading-row) .expr-input').first();
-  const exprHighlight = page.locator('.calc-row:not(.is-heading-row) .expr-highlight-layer').first();
+  const exprHighlight = page
+    .locator('.calc-row:not(.is-heading-row) .expr-highlight-layer')
+    .first();
   const exprFont = await exprInput.evaluate((el) => {
     const cs = getComputedStyle(el);
     return { family: cs.fontFamily, weight: cs.fontWeight };
@@ -313,7 +329,9 @@ test('uses IBM Plex Mono medium, shows pixel size tooltips on S/M/L hover, and t
   expect(await exprHighlight.evaluate((el) => getComputedStyle(el).textShadow)).toBe('none');
 });
 
-test('row answer copy icon appears only on answer hover without shifting the answer', async ({ page }) => {
+test('row answer copy icon appears only on answer hover without shifting the answer', async ({
+  page,
+}) => {
   const row = page.locator('.calc-row:has(.result-chip)').first();
   const expr = row.locator('.expr-input');
   const chip = row.locator('.result-chip');
@@ -330,12 +348,16 @@ test('row answer copy icon appears only on answer hover without shifting the ans
 
   // Hovering the answer reveals the copy icon without shifting the answer position
   await chip.hover();
-  await expect.poll(async () => copyBtn.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0.9);
+  await expect
+    .poll(async () => copyBtn.evaluate((el) => Number(getComputedStyle(el).opacity)))
+    .toBeGreaterThan(0.9);
   const afterAnswerHoverBox = (await chip.boundingBox())!;
   expect(Math.abs(afterAnswerHoverBox.x - initialBox.x)).toBeLessThan(0.5);
 });
 
-test('long input wraps to new lines left of answers and header/footer stay seamless with scroll fade', async ({ page }) => {
+test('long input wraps to new lines left of answers and header/footer stay seamless with scroll fade', async ({
+  page,
+}) => {
   const header = page.locator('.calc-header');
   const tabPill = page.locator('.tab-pill').first();
   const sheet = page.locator('.sheet-scroller');
@@ -364,11 +386,16 @@ test('long input wraps to new lines left of answers and header/footer stay seaml
   const exprBox = (await exprCell.boundingBox())!;
   const inputBox = (await lastInput.boundingBox())!;
   const highlightBox = (await highlightLayer.boundingBox())!;
-  const resultColBox = (await page.locator('.calc-row:has(.result-chip) .result-cell').first().boundingBox())!;
+  const resultColBox = (await page
+    .locator('.calc-row:has(.result-chip) .result-cell')
+    .first()
+    .boundingBox())!;
 
   const firstChip = page.locator('.result-chip').first();
   await expect(firstChip).toHaveText('255');
-  const firstChipOverflow = await firstChip.locator('.result-value-text').evaluate((el) => el.scrollWidth - el.clientWidth);
+  const firstChipOverflow = await firstChip
+    .locator('.result-value-text')
+    .evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(firstChipOverflow).toBeLessThanOrEqual(1);
 
   expect(inputBox.x + inputBox.width).toBeLessThan(resultColBox.x);
@@ -377,7 +404,9 @@ test('long input wraps to new lines left of answers and header/footer stay seaml
   expect(Math.abs(inputBox.height - highlightBox.height)).toBeLessThan(1.5);
 });
 
-test('shows ans badge only when an answer is clicked and referenced, and holds ref across row inserts/deletes', async ({ page }) => {
+test('shows ans badge only when an answer is clicked and referenced, and holds ref across row inserts/deletes', async ({
+  page,
+}) => {
   // Starter sheet shows no automatic unreferenced ans badge
   await expect(page.locator('.var-badge')).toHaveCount(0);
 
@@ -425,7 +454,9 @@ test('shows ans badge only when an answer is clicked and referenced, and holds r
   await expect(page.locator('.var-badge')).toHaveCount(0);
 });
 
-test('draggable hairline resizes answer column and compacts huge answers while copying exact value', async ({ page }) => {
+test('draggable hairline resizes answer column and compacts huge answers while copying exact value', async ({
+  page,
+}) => {
   await page.getByRole('button', { name: 'New sheet tab' }).click();
   const firstInput = page.locator('.expr-input').first();
   await expect(firstInput).toBeFocused();
@@ -503,7 +534,9 @@ test('draggable hairline resizes answer column and compacts huge answers while c
   expect(Math.abs(resetResultWidth - beforeResultWidth)).toBeLessThan(6);
 });
 
-test('menu bar icon toggle is desktop-only, defaults On, and syncs visibility to Tauri', async ({ page }) => {
+test('menu bar icon toggle is desktop-only, defaults On, and syncs visibility to Tauri', async ({
+  page,
+}) => {
   // Hidden on web settings
   await page.locator('[data-tour-target="settings-btn"]').click();
   await expect(page.getByRole('radiogroup', { name: 'Show menu bar icon' })).toHaveCount(0);
@@ -563,14 +596,18 @@ test('menu bar icon toggle is desktop-only, defaults On, and syncs visibility to
   await tauriPage.close();
 });
 
-test('/help and /units category strips never fade prematurely on left and keep full unclipped pill height', async ({ page }) => {
+test('/help and /units category strips never fade prematurely on left and keep full unclipped pill height', async ({
+  page,
+}) => {
   // 1. /help topics bar
   await page.getByRole('button', { name: /^\/help/ }).click();
   const helpBar = page.locator('dialog.help-dialog[open] .help-topics-bar');
   await expect(helpBar).toBeVisible();
   await expect(helpBar).not.toHaveClass(/more-start/);
   await expect(helpBar).toHaveClass(/more-end/);
-  expect(await helpBar.evaluate((el) => getComputedStyle(el).getPropertyValue('--fade-start').trim())).toBe('0px');
+  expect(
+    await helpBar.evaluate((el) => getComputedStyle(el).getPropertyValue('--fade-start').trim())
+  ).toBe('0px');
 
   await helpBar.evaluate((el) => {
     el.scrollLeft = el.scrollWidth;
@@ -585,7 +622,9 @@ test('/help and /units category strips never fade prematurely on left and keep f
   await expect(unitsBar).toBeVisible();
   await expect(unitsBar).not.toHaveClass(/more-start/);
   await expect(unitsBar).toHaveClass(/more-end/);
-  expect(await unitsBar.evaluate((el) => getComputedStyle(el).getPropertyValue('--fade-start').trim())).toBe('0px');
+  expect(
+    await unitsBar.evaluate((el) => getComputedStyle(el).getPropertyValue('--fade-start').trim())
+  ).toBe('0px');
 
   const barBox = (await unitsBar.boundingBox())!;
   const allChip = unitsBar.locator('.topic-chip', { hasText: 'All' });
@@ -610,7 +649,9 @@ test('/help and /units category strips never fade prematurely on left and keep f
   await page.getByRole('button', { name: 'Close units' }).click();
 });
 
-test('Escape closes Settings currency picker popover without flipping out of Settings', async ({ page }) => {
+test('Escape closes Settings currency picker popover without flipping out of Settings', async ({
+  page,
+}) => {
   await page.locator('[data-tour-target="settings-btn"]').click();
   await page.locator('#currency-browser').click();
   const pop = page.locator('.currency-browser-popover:popover-open');
@@ -663,7 +704,9 @@ test('desktop updater checks on Settings open, swaps version pill on hover, and 
 
   // Opening Settings triggers an automatic check and renders "Latest version · checked just now"
   await tauriPage.locator('[data-tour-target="settings-btn"]').click();
-  await expect(tauriPage.locator('.version-setting-desc')).toContainText('Latest version · checked just now');
+  await expect(tauriPage.locator('.version-setting-desc')).toContainText(
+    'Latest version · checked just now'
+  );
 
   // Single-pill hover swaps v1.3.1 -> Check for update in place
   const pill = tauriPage.locator('.version-pill-btn');
@@ -689,8 +732,12 @@ test('desktop updater checks on Settings open, swaps version pill on hover, and 
     .poll(async () =>
       tauriPage.evaluate(() =>
         (
-          (window as unknown as Record<string, Array<{ cmd: string; args: Record<string, unknown> }>>)
-            .__UPDATER_CALLS__ ?? []
+          (
+            window as unknown as Record<
+              string,
+              Array<{ cmd: string; args: Record<string, unknown> }>
+            >
+          ).__UPDATER_CALLS__ ?? []
         ).filter((c) => c.cmd === 'open_release_page')
       )
     )
@@ -799,11 +846,17 @@ test('opens scrolled to bottom on long sheets and keeps multi-line hyphenated ro
   expect(geometry.videoRow.taScrollTop).toBe(0);
 
   // 3) Shortening a multi-line row back to a single line shrinks its height cleanly
-  const hyphenInput = longPage.locator('.calc-row').nth(seededRows.length - 3).locator('.expr-input');
+  const hyphenInput = longPage
+    .locator('.calc-row')
+    .nth(seededRows.length - 3)
+    .locator('.expr-input');
   await hyphenInput.fill('42');
   await expect
     .poll(async () => {
-      const box = await longPage.locator('.calc-row').nth(seededRows.length - 3).boundingBox();
+      const box = await longPage
+        .locator('.calc-row')
+        .nth(seededRows.length - 3)
+        .boundingBox();
       return box?.height ?? 999;
     })
     .toBeLessThan(36);
@@ -829,9 +882,9 @@ test('landing page always resets to default dark theme and only /app persists lo
   await expect(pauseBtn).toHaveClass(/is-icon-only/);
   await expect(pauseBtn.locator('.calc-under-tooltip')).toHaveText('Pause tutorial');
   await pauseBtn.click();
-  await expect(landingPage.getByRole('button', { name: 'Play tutorial' }).locator('.calc-under-label')).toHaveText(
-    'Play tutorial'
-  );
+  await expect(
+    landingPage.getByRole('button', { name: 'Play tutorial' }).locator('.calc-under-label')
+  ).toHaveText('Play tutorial');
 
   // Toggling theme on `/` switches live UI without saving to localStorage; reloading resets to default dark
   await landingPage.locator('.page-theme-toggle').click();

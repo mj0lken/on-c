@@ -144,7 +144,9 @@ describe('exhaustive unit & conversion coverage', () => {
           const srcRes = evalOne(srcExpr);
           const srcExp = convertUnitValue(10, u.id, peer.id)!;
           if (!srcRes.value || srcRes.value.kind !== 'unit' || srcRes.value.unit !== peer.id) {
-            failures.push(`SRC "${srcExpr}": expected ${peer.id}, got ${JSON.stringify(srcRes.value)}`);
+            failures.push(
+              `SRC "${srcExpr}": expected ${peer.id}, got ${JSON.stringify(srcRes.value)}`
+            );
           } else {
             const tol = Math.max(1e-6, Math.abs(srcExp) * 1e-6);
             if (Math.abs(srcRes.value.amount - srcExp) > tol) {
@@ -157,7 +159,9 @@ describe('exhaustive unit & conversion coverage', () => {
           const dstRes = evalOne(dstExpr);
           const dstExp = convertUnitValue(10, peer.id, u.id)!;
           if (!dstRes.value || dstRes.value.kind !== 'unit' || dstRes.value.unit !== u.id) {
-            failures.push(`DST "${dstExpr}": expected ${u.id}, got ${JSON.stringify(dstRes.value)}`);
+            failures.push(
+              `DST "${dstExpr}": expected ${u.id}, got ${JSON.stringify(dstRes.value)}`
+            );
           } else {
             const tol = Math.max(1e-6, Math.abs(dstExp) * 1e-6);
             if (Math.abs(dstRes.value.amount - dstExp) > tol) {
@@ -219,7 +223,9 @@ describe('exhaustive unit & conversion coverage', () => {
     for (const [expr, expectedUnit, expectedAmt] of cases) {
       const res = evalOne(expr);
       if (!res.value || res.value.kind !== 'unit' || res.value.unit !== expectedUnit) {
-        failures.push(`${expr}: expected ${expectedUnit} (${expectedAmt}), got ${JSON.stringify(res.value)}`);
+        failures.push(
+          `${expr}: expected ${expectedUnit} (${expectedAmt}), got ${JSON.stringify(res.value)}`
+        );
         continue;
       }
       const tol = Math.max(1e-5, Math.abs(expectedAmt) * 1e-5);
@@ -301,12 +307,18 @@ describe('exhaustive unit & conversion coverage', () => {
 
       const fromUsd = evalOne(`100 USD in ${info.code}`, 'EUR', rates);
       const expTarget = convertCurrency(100, 'USD', info.code, rates);
-      if (!fromUsd.value || fromUsd.value.kind !== 'currency' || fromUsd.value.currency !== info.code) {
+      if (
+        !fromUsd.value ||
+        fromUsd.value.kind !== 'currency' ||
+        fromUsd.value.currency !== info.code
+      ) {
         failures.push(`100 USD in ${info.code}: got ${JSON.stringify(fromUsd.value)}`);
       } else if (
         Math.abs(fromUsd.value.amount - expTarget) > Math.max(1e-6, Math.abs(expTarget) * 1e-6)
       ) {
-        failures.push(`100 USD in ${info.code}: expected ${expTarget}, got ${fromUsd.value.amount}`);
+        failures.push(
+          `100 USD in ${info.code}: expected ${expTarget}, got ${fromUsd.value.amount}`
+        );
       }
     }
 

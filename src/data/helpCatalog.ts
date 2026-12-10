@@ -1,15 +1,39 @@
-import { HelpCategoryMeta, HelpItem } from '../types';
+import type { HelpCategoryMeta, HelpItem } from '../types';
 
 export const HELP_CATEGORIES: HelpCategoryMeta[] = [
   { id: 'math', label: 'Math', shortDesc: 'Arithmetic, powers, roots, factorials, word operators' },
-  { id: 'ans-vars', label: 'ans & Vars', shortDesc: 'TI-style ans chaining, clicked old answers, custom variables' },
-  { id: 'currency', label: 'Currencies', shortDesc: 'ISO codes, symbols, live FX conversions, mixed currency math' },
+  {
+    id: 'ans-vars',
+    label: 'ans & Vars',
+    shortDesc: 'TI-style ans chaining, clicked old answers, custom variables',
+  },
+  {
+    id: 'currency',
+    label: 'Currencies',
+    shortDesc: 'ISO codes, symbols, live FX conversions, mixed currency math',
+  },
   { id: 'percent', label: 'Percent', shortDesc: '% of, % off, % on, tax additions, ratio as %' },
-  { id: 'units', label: 'Units & Dates', shortDesc: 'Length, weight, temp, data, volume, area, speed, CSS, dates' },
-  { id: 'functions', label: 'Trig & Fn', shortDesc: 'sin, cos, tan, log, ln, sqrt, gcd, lcm, nCr, rounding' },
-  { id: 'aggregates', label: 'Totals', shortDesc: 'Block sum, total, and average across consecutive rows' },
+  {
+    id: 'units',
+    label: 'Units & Dates',
+    shortDesc: 'Length, weight, temp, data, volume, area, speed, CSS, dates',
+  },
+  {
+    id: 'functions',
+    label: 'Trig & Fn',
+    shortDesc: 'sin, cos, tan, log, ln, sqrt, gcd, lcm, nCr, rounding',
+  },
+  {
+    id: 'aggregates',
+    label: 'Totals',
+    shortDesc: 'Block sum, total, and average across consecutive rows',
+  },
   { id: 'bitwise', label: 'Bitwise', shortDesc: 'Hex, binary, octal, shifts, AND, OR, XOR, NOT' },
-  { id: 'formatting', label: 'Notes & ---', shortDesc: '--- visual divider, # headings, // comments, labels, /help' },
+  {
+    id: 'formatting',
+    label: 'Notes & ---',
+    shortDesc: '--- visual divider, # headings, // comments, labels, /help',
+  },
 ];
 
 export const HELP_ITEMS: HelpItem[] = [
@@ -102,7 +126,20 @@ export const HELP_ITEMS: HelpItem[] = [
     exampleOutput: '€230',
     description:
       'Bare currencies (e.g. 30EUR) convert automatically to your default currency (editable in Settings). Use "in" or "to" to target any specific currency.',
-    keywords: ['currency', 'convert', 'usd', 'eur', 'sek', 'gbp', 'jpy', 'btc', 'money', 'fx', 'exchange', 'default'],
+    keywords: [
+      'currency',
+      'convert',
+      'usd',
+      'eur',
+      'sek',
+      'gbp',
+      'jpy',
+      'btc',
+      'money',
+      'fx',
+      'exchange',
+      'default',
+    ],
   },
   {
     id: 'curr-mixed',
@@ -189,7 +226,8 @@ export const HELP_ITEMS: HelpItem[] = [
     syntax: 'B, KB, MB, GB, TB, GiB',
     exampleInput: '2.5 TB in GB',
     exampleOutput: '2 500 GB',
-    description: 'Convert between decimal SI (KB, MB, GB, TB) and binary IEC (KiB, MiB, GiB, TiB) units.',
+    description:
+      'Convert between decimal SI (KB, MB, GB, TB) and binary IEC (KiB, MiB, GiB, TiB) units.',
     keywords: ['data', 'bytes', 'bits', 'kb', 'mb', 'gb', 'tb', 'gib', 'storage'],
   },
   {
@@ -201,7 +239,19 @@ export const HELP_ITEMS: HelpItem[] = [
     exampleOutput: '1.5 rem',
     description:
       'Convert mass (mg, g, kg, oz, lb), volume (mL, L, tsp, tbsp, cup, fl oz, gal), area (m², sq ft, acre, ha), speed (km/h, mph), and CSS (px, pt, rem).',
-    keywords: ['weight', 'kg', 'lb', 'ounces', 'liters', 'gallons', 'cups', 'sqft', 'px', 'rem', 'css'],
+    keywords: [
+      'weight',
+      'kg',
+      'lb',
+      'ounces',
+      'liters',
+      'gallons',
+      'cups',
+      'sqft',
+      'px',
+      'rem',
+      'css',
+    ],
   },
   {
     id: 'date-math',
@@ -210,7 +260,8 @@ export const HELP_ITEMS: HelpItem[] = [
     syntax: 'today + <N> days / weeks',
     exampleInput: 'today + 2 weeks',
     exampleOutput: 'Nov 27, 2026',
-    description: 'Add or subtract time durations (hours, days, weeks, months, years) from today, tomorrow, or now.',
+    description:
+      'Add or subtract time durations (hours, days, weeks, months, years) from today, tomorrow, or now.',
     keywords: ['date', 'time', 'today', 'tomorrow', 'now', 'weeks', 'days', 'hours'],
   },
 
@@ -268,7 +319,8 @@ export const HELP_ITEMS: HelpItem[] = [
     syntax: 'avg · average',
     exampleInput: 'average',
     exampleOutput: '$320',
-    description: 'Computes the arithmetic average of consecutive calculated rows in the current block.',
+    description:
+      'Computes the arithmetic average of consecutive calculated rows in the current block.',
     keywords: ['avg', 'average', 'mean', 'block'],
   },
 

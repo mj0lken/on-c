@@ -1,6 +1,7 @@
-import React, { Suspense, lazy, useMemo } from 'react';
+import type React from 'react';
+import { Suspense, lazy, useMemo } from 'react';
+import { App } from './App';
 
-const App = lazy(() => import('./App').then((m) => ({ default: m.App })));
 const LandingPage = lazy(() =>
   import('./components/LandingPage').then((m) => ({ default: m.LandingPage }))
 );
@@ -10,5 +11,13 @@ export const RootShell: React.FC = () => {
     return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   }, []);
 
-  return <Suspense fallback={null}>{isNativeTauriApp ? <App /> : <LandingPage />}</Suspense>;
+  if (isNativeTauriApp) {
+    return <App />;
+  }
+
+  return (
+    <Suspense fallback={null}>
+      <LandingPage />
+    </Suspense>
+  );
 };

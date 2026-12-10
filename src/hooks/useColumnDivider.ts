@@ -1,8 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  clampAnswerColRatio,
-  DEFAULT_ANSWER_COL_RATIO,
-} from '../engine/storage';
+import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { clampAnswerColRatio, DEFAULT_ANSWER_COL_RATIO } from '../engine/storage';
 
 const DIVIDER_PROXIMITY_PX = 18;
 const KEYBOARD_RESIZE_STEP = 0.02;

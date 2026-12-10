@@ -1,4 +1,5 @@
-import { forwardRef, RefObject, useEffect, useImperativeHandle } from 'react';
+import type React from 'react';
+import { type RefObject, useEffect, useImperativeHandle } from 'react';
 import type { AppHandle } from '../App';
 import { useLiveTutorial } from '../hooks/useLiveTutorial';
 import { TutorialCursor } from './TutorialCursor';
@@ -15,16 +16,20 @@ export interface LiveTutorialStatus {
 }
 
 interface LiveTutorialControllerProps {
+  ref?: React.Ref<LiveTutorialControllerHandle>;
   appRef: RefObject<AppHandle | null>;
   scopeRef: RefObject<HTMLElement | null>;
   isAppMode: boolean;
   onStatusChange: (status: LiveTutorialStatus) => void;
 }
 
-const LiveTutorialController = forwardRef<
-  LiveTutorialControllerHandle,
-  LiveTutorialControllerProps
->(({ appRef, scopeRef, isAppMode, onStatusChange }, ref) => {
+function LiveTutorialController({
+  ref,
+  appRef,
+  scopeRef,
+  isAppMode,
+  onStatusChange,
+}: LiveTutorialControllerProps) {
   const tutorial = useLiveTutorial(appRef, isAppMode);
 
   useImperativeHandle(
@@ -45,8 +50,6 @@ const LiveTutorialController = forwardRef<
   }, [tutorial.isPlaying, tutorial.isFinished, onStatusChange]);
 
   return <TutorialCursor cursor={tutorial.cursor} scopeRef={scopeRef} />;
-});
-
-LiveTutorialController.displayName = 'LiveTutorialController';
+}
 
 export default LiveTutorialController;

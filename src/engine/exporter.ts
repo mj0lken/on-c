@@ -1,4 +1,4 @@
-import { CalculatorTab, EvaluatedRow } from '../types';
+import type { CalculatorTab, EvaluatedRow } from '../types';
 import { isBareHeadingPrompt } from './tabNaming';
 
 export function buildExportFilename(title: string, ext: 'md' | 'csv'): string {
@@ -155,11 +155,15 @@ export function formatSheetAsCsv(
   tab.rows.forEach((row, idx) => {
     const trimmed = row.text.trim();
     const ev = evaluatedRows[idx];
-    if (trimmed.length === 0 || (idx === 0 && isBareHeadingPrompt(row.text)) || ev?.kind === 'command') {
+    if (
+      trimmed.length === 0 ||
+      (idx === 0 && isBareHeadingPrompt(row.text)) ||
+      ev?.kind === 'command'
+    ) {
       return;
     }
-    const resultStr = ev?.kind === 'separator' ? '---' : ev?.formatted ?? '';
-    const varStr = ev?.assignedVar ?? (ev?.isLatestAns ? 'ans' : ev?.autoVar ?? '');
+    const resultStr = ev?.kind === 'separator' ? '---' : (ev?.formatted ?? '');
+    const varStr = ev?.assignedVar ?? (ev?.isLatestAns ? 'ans' : (ev?.autoVar ?? ''));
     lines.push(
       [
         String(idx + 1),
