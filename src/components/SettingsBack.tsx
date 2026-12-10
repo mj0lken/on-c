@@ -18,6 +18,8 @@ interface SettingsBackProps {
   settings: CalculatorSettings;
   fxState: ExchangeRatesState;
   isRefreshingFx: boolean;
+  fxSyncResult?: UpdateCheckResult;
+  fxCheckedAt?: number | null;
   archivedTabs: ArchivedTab[];
   appVersion: string;
   isTauri?: boolean;
@@ -36,6 +38,7 @@ interface SettingsBackProps {
   onRestoreArchivedTab: (archiveId: string) => void;
   onDeleteArchivedTab: (archiveId: string) => void;
   onFlipBack: () => void;
+  backButtonRef?: React.Ref<HTMLButtonElement>;
 }
 
 
@@ -96,10 +99,116 @@ export function subscribeSettingsClockTick({
   };
 }
 
-const FONT_SIZE_OPTIONS: Array<{ value: FontSizeOption; label: string; px: string }> = [
-  { value: 'sm', label: 'S', px: '12.5px' },
-  { value: 'md', label: 'M', px: '14px' },
-  { value: 'lg', label: 'L', px: '16px' },
+interface SegmentedOption<T extends string | number> {
+  value: T;
+  label: string;
+  ariaLabel?: string;
+  tip?: string;
+  tourTarget?: string;
+}
+
+interface SegmentedRadioGroupProps<T extends string | number> {
+  ariaLabel: string;
+  value: T;
+  options: ReadonlyArray<SegmentedOption<T>>;
+  onChange: (value: T) => void;
+  compact?: boolean;
+  groupTourTarget?: string;
+}
+
+function SegmentedRadioGroup<T extends string | number>({
+  ariaLabel,
+  value,
+  options,
+  onChange,
+  compact = false,
+  groupTourTarget,
+}: SegmentedRadioGroupProps<T>) {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const isNext = e.key === 'ArrowRight' || e.key === 'ArrowDown';
+    const isPrev = e.key === 'ArrowLeft' || e.key === 'ArrowUp';
+    if (!isNext && !isPrev) return;
+    const radios = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+    );
+    const idx = radios.indexOf(document.activeElement as HTMLButtonElement);
+    if (idx < 0 || radios.length === 0) return;
+    e.preventDefault();
+    const nextIdx = (idx + (isNext ? 1 : -1) + radios.length) % radios.length;
+    const target = radios[nextIdx];
+    target?.focus({ preventScroll: true });
+    target?.click();
+  };
+
+  return (
+    <div
+      className="segmented-control"
+      data-tour-target={groupTourTarget}
+      role="radiogroup"
+      aria-label={ariaLabel}
+      onKeyDown={handleKeyDown}
+    >
+      {options.map((opt) => {
+        const isActive = value === opt.value;
+        return (
+          <button
+            key={String(opt.value)}
+            type="button"
+            role="radio"
+            tabIndex={isActive ? 0 : -1}
+            data-tour-target={opt.tourTarget}
+            aria-checked={isActive}
+            aria-label={opt.ariaLabel}
+            data-px-tip={opt.tip}
+            className={[
+              'seg-btn',
+              compact ? 'seg-btn-compact' : '',
+              opt.tip ? 'seg-btn-has-tip' : '',
+              isActive ? 'is-active' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            onClick={() => onChange(opt.value)}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const FONT_SIZE_OPTIONS: ReadonlyArray<SegmentedOption<FontSizeOption>> = [
+  { value: 'sm', label: 'S', ariaLabel: 'S (12.5px)', tip: '12.5px' },
+  { value: 'md', label: 'M', ariaLabel: 'M (14px)', tip: '14px' },
+  { value: 'lg', label: 'L', ariaLabel: 'L (16px)', tip: '16px' },
+];
+
+const PRECISION_OPTIONS: ReadonlyArray<SegmentedOption<number>> = [0, 2, 4, 6, 8].map((p) => ({
+  value: p,
+  label: String(p),
+}));
+
+const ANGLE_OPTIONS: ReadonlyArray<SegmentedOption<AngleUnit>> = [
+  { value: 'deg', label: 'Deg (°)' },
+  { value: 'rad', label: 'Rad' },
+];
+
+const GROUPING_OPTIONS: ReadonlyArray<SegmentedOption<ThousandsSeparator>> = [
+  { value: 'space', label: '10 000' },
+  { value: 'comma', label: '10,000' },
+  { value: 'none', label: '10000' },
+];
+
+const RETENTION_OPTIONS: ReadonlyArray<SegmentedOption<ArchiveRetentionDays>> = [
+  { value: 7, label: '7 days' },
+  { value: 30, label: '30 days' },
+  { value: 90, label: '90 days' },
+];
+
+const MENU_BAR_OPTIONS: ReadonlyArray<SegmentedOption<'on' | 'off'>> = [
+  { value: 'on', label: 'On' },
+  { value: 'off', label: 'Off' },
 ];
 
 const SettingsBackInner: React.FC<SettingsBackProps> = ({
@@ -107,6 +216,8 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
   settings,
   fxState,
   isRefreshingFx,
+  fxSyncResult = 'idle',
+  fxCheckedAt = null,
   archivedTabs,
   appVersion,
   isTauri = false,
@@ -125,6 +236,7 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
   onRestoreArchivedTab,
   onDeleteArchivedTab,
   onFlipBack,
+  backButtonRef,
 }) => {
   const [osIsDark, setOsIsDark] = useState<boolean>(() =>
     typeof window !== 'undefined'
@@ -140,26 +252,41 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
     return () => mql.removeEventListener('change', handler);
   }, []);
 
+  const effectiveFxCheckedAt = useMemo(() => {
+    if (fxCheckedAt !== null) return fxCheckedAt;
+    if (!fxState.updatedAt) return null;
+    const parsed = Date.parse(fxState.updatedAt);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }, [fxCheckedAt, fxState.updatedAt]);
+
   useEffect(() => {
     return subscribeSettingsClockTick({
       isVisible,
-      lastCheckedAt,
+      lastCheckedAt: lastCheckedAt ?? effectiveFxCheckedAt,
       onTick: setNowTick,
     });
-  }, [isVisible, lastCheckedAt]);
+  }, [isVisible, lastCheckedAt, effectiveFxCheckedAt]);
 
   const checkedAgoText = formatCheckedAgo(lastCheckedAt, nowTick);
-
-  const precisionChoices = [0, 2, 4, 6, 8];
-  const retentionChoices: Array<{ value: ArchiveRetentionDays; label: string }> = [
-    { value: 7, label: '7 days' },
-    { value: 30, label: '30 days' },
-    { value: 90, label: '90 days' },
-  ];
+  const fxCheckedAgoText = formatCheckedAgo(effectiveFxCheckedAt, nowTick);
 
   const isThinFont = settings.fontWeight === 'light';
   const isFlatFont = settings.fontDepth === false;
   const isMenuBarIconVisible = settings.showMenuBarIcon !== false;
+  const isA11yMode = Boolean(settings.accessibilityMode);
+
+  const themeOptions = useMemo<ReadonlyArray<SegmentedOption<ThemePreference>>>(
+    () => [
+      { value: 'light', label: 'Light', tourTarget: 'settings-theme-light' },
+      { value: 'dark', label: 'Dark', tourTarget: 'settings-theme-dark' },
+      {
+        value: 'system',
+        label: `Auto (${osIsDark ? 'Dark' : 'Light'})`,
+        tourTarget: 'settings-theme-system',
+      },
+    ],
+    [osIsDark]
+  );
 
   const handleCurrencyChange = useCallback(
     (code: string) => onUpdateSettings({ defaultCurrency: code }),
@@ -188,6 +315,7 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
         </span>
         <div className="titlebar-right">
           <button
+            ref={backButtonRef}
             type="button"
             className="flip-back-btn"
             data-tour-target="settings-back"
@@ -206,31 +334,25 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             <span className="setting-label">Theme</span>
             <span className="setting-desc">Light red accent or Numi dark</span>
           </div>
-          <div
-            className="segmented-control"
-            data-tour-target="settings-theme-group"
-            role="radiogroup"
-            aria-label="Appearance theme"
-          >
-            {(
-              [
-                { value: 'light', label: 'Light' },
-                { value: 'dark', label: 'Dark' },
-                { value: 'system', label: `Auto (${osIsDark ? 'Dark' : 'Light'})` },
-              ] as Array<{ value: ThemePreference; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="radio"
-                data-tour-target={`settings-theme-${opt.value}`}
-                aria-checked={settings.theme === opt.value}
-                className={`seg-btn ${settings.theme === opt.value ? 'is-active' : ''}`}
-                onClick={() => onUpdateSettings({ theme: opt.value })}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div className="setting-inline-controls theme-controls-group">
+            <SegmentedRadioGroup
+              ariaLabel="Appearance theme"
+              groupTourTarget="settings-theme-group"
+              value={settings.theme}
+              options={themeOptions}
+              onChange={(theme) => onUpdateSettings({ theme })}
+            />
+            <button
+              type="button"
+              aria-pressed={isA11yMode}
+              aria-label="AA — Accessibility mode (WCAG AA contrast and larger targets)"
+              data-px-tip="WCAG AA mode"
+              data-tour-target="settings-a11y-toggle"
+              className="font-toggle-btn seg-btn-has-tip seg-btn-tip-end seg-btn-tip-below"
+              onClick={() => onUpdateSettings({ accessibilityMode: !isA11yMode })}
+            >
+              AA
+            </button>
           </div>
         </section>
 
@@ -240,20 +362,13 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             <span className="setting-label">Decimals</span>
             <span className="setting-desc">Max decimal places</span>
           </div>
-          <div className="segmented-control" role="radiogroup" aria-label="Decimal precision">
-            {precisionChoices.map((p) => (
-              <button
-                key={p}
-                type="button"
-                role="radio"
-                aria-checked={settings.precision === p}
-                className={`seg-btn seg-btn-compact ${settings.precision === p ? 'is-active' : ''}`}
-                onClick={() => onUpdateSettings({ precision: p })}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
+          <SegmentedRadioGroup
+            ariaLabel="Decimal precision"
+            compact
+            value={settings.precision}
+            options={PRECISION_OPTIONS}
+            onChange={(precision) => onUpdateSettings({ precision })}
+          />
         </section>
 
         {/* 3. Default Currency & FX */}
@@ -262,13 +377,17 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             <label htmlFor="currency-browser" className="setting-label">
               Currency
             </label>
-            <span className="setting-desc">
+            <span className="setting-desc fx-setting-desc">
               Default output ·{' '}
-              {fxState.source === 'live'
-                ? 'Live FX active'
-                : fxState.source === 'cached'
-                  ? 'Cached FX rates'
-                  : 'Offline FX rates'}
+              {isRefreshingFx
+                ? 'Syncing FX rates…'
+                : fxSyncResult === 'error'
+                  ? `Couldn’t reach server${fxCheckedAgoText ? ` · checked ${fxCheckedAgoText}` : ''}`
+                  : fxState.source === 'live'
+                    ? `Live FX${fxCheckedAgoText ? ` · checked ${fxCheckedAgoText}` : ''}`
+                    : fxState.source === 'cached'
+                      ? `Cached FX${fxCheckedAgoText ? ` · checked ${fxCheckedAgoText}` : ''}`
+                      : 'Offline FX rates'}
             </span>
           </div>
           <div className="setting-inline-controls">
@@ -279,12 +398,13 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             />
             <button
               type="button"
-              className="secondary-btn"
+              className={`secondary-btn fx-sync-btn ${isRefreshingFx ? 'is-checking' : ''}`}
               onClick={onRefreshRates}
               disabled={isRefreshingFx}
               title="Refresh live exchange rates"
+              aria-label={isRefreshingFx ? 'Syncing exchange rates' : 'Sync live exchange rates'}
             >
-              {isRefreshingFx ? '…' : 'Sync'}
+              {isRefreshingFx ? 'Syncing…' : 'Sync'}
             </button>
           </div>
         </section>
@@ -295,25 +415,12 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             <span className="setting-label">Angles</span>
             <span className="setting-desc">Default trig unit</span>
           </div>
-          <div className="segmented-control" role="radiogroup" aria-label="Angle unit">
-            {(
-              [
-                { value: 'deg', label: 'Deg (°)' },
-                { value: 'rad', label: 'Rad' },
-              ] as Array<{ value: AngleUnit; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="radio"
-                aria-checked={settings.angleUnit === opt.value}
-                className={`seg-btn ${settings.angleUnit === opt.value ? 'is-active' : ''}`}
-                onClick={() => onUpdateSettings({ angleUnit: opt.value })}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedRadioGroup
+            ariaLabel="Angle unit"
+            value={settings.angleUnit}
+            options={ANGLE_OPTIONS}
+            onChange={(angleUnit) => onUpdateSettings({ angleUnit })}
+          />
         </section>
 
         {/* 5. Thousands Grouping */}
@@ -322,28 +429,13 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             <span className="setting-label">Grouping</span>
             <span className="setting-desc">Thousands separator</span>
           </div>
-          <div className="segmented-control" role="radiogroup" aria-label="Thousands separator">
-            {(
-              [
-                { value: 'space', label: '10 000' },
-                { value: 'comma', label: '10,000' },
-                { value: 'none', label: '10000' },
-              ] as Array<{ value: ThousandsSeparator; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="radio"
-                aria-checked={settings.thousandsSeparator === opt.value}
-                className={`seg-btn seg-btn-compact ${
-                  settings.thousandsSeparator === opt.value ? 'is-active' : ''
-                }`}
-                onClick={() => onUpdateSettings({ thousandsSeparator: opt.value })}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedRadioGroup
+            ariaLabel="Thousands separator"
+            compact
+            value={settings.thousandsSeparator}
+            options={GROUPING_OPTIONS}
+            onChange={(thousandsSeparator) => onUpdateSettings({ thousandsSeparator })}
+          />
         </section>
 
         {/* 6. Font (Size + optional Thin / Flat toggles; Thick + Smooth by default) */}
@@ -353,24 +445,13 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             <span className="setting-desc">IBM Plex Mono</span>
           </div>
           <div className="setting-inline-controls font-controls-group">
-            <div className="segmented-control" role="radiogroup" aria-label="Editor text size">
-              {FONT_SIZE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={settings.fontSize === opt.value}
-                  aria-label={`${opt.label} (${opt.px})`}
-                  data-px-tip={opt.px}
-                  className={`seg-btn seg-btn-compact seg-btn-has-tip ${
-                    settings.fontSize === opt.value ? 'is-active' : ''
-                  }`}
-                  onClick={() => onUpdateSettings({ fontSize: opt.value })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedRadioGroup
+              ariaLabel="Editor text size"
+              compact
+              value={settings.fontSize}
+              options={FONT_SIZE_OPTIONS}
+              onChange={(fontSize) => onUpdateSettings({ fontSize })}
+            />
 
             <button
               type="button"
@@ -403,26 +484,13 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             <span className="setting-label">Auto-Delete</span>
             <span className="setting-desc">Closed tab retention</span>
           </div>
-          <div
-            className="segmented-control"
-            role="radiogroup"
-            aria-label="Archive auto-delete retention"
-          >
-            {retentionChoices.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="radio"
-                aria-checked={settings.archiveRetentionDays === opt.value}
-                className={`seg-btn seg-btn-compact ${
-                  settings.archiveRetentionDays === opt.value ? 'is-active' : ''
-                }`}
-                onClick={() => onUpdateSettings({ archiveRetentionDays: opt.value })}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedRadioGroup
+            ariaLabel="Archive auto-delete retention"
+            compact
+            value={settings.archiveRetentionDays}
+            options={RETENTION_OPTIONS}
+            onChange={(archiveRetentionDays) => onUpdateSettings({ archiveRetentionDays })}
+          />
         </section>
 
         {/* 8. Menu Bar Icon (Desktop / Tauri only) */}
@@ -432,26 +500,13 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
               <span className="setting-label">Menu Bar</span>
               <span className="setting-desc">Show icon to open on/c</span>
             </div>
-            <div className="segmented-control" role="radiogroup" aria-label="Show menu bar icon">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={isMenuBarIconVisible}
-                className={`seg-btn seg-btn-compact ${isMenuBarIconVisible ? 'is-active' : ''}`}
-                onClick={() => onUpdateSettings({ showMenuBarIcon: true })}
-              >
-                On
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!isMenuBarIconVisible}
-                className={`seg-btn seg-btn-compact ${!isMenuBarIconVisible ? 'is-active' : ''}`}
-                onClick={() => onUpdateSettings({ showMenuBarIcon: false })}
-              >
-                Off
-              </button>
-            </div>
+            <SegmentedRadioGroup
+              ariaLabel="Show menu bar icon"
+              compact
+              value={isMenuBarIconVisible ? 'on' : 'off'}
+              options={MENU_BAR_OPTIONS}
+              onChange={(next) => onUpdateSettings({ showMenuBarIcon: next === 'on' })}
+            />
           </section>
         )}
 
@@ -582,8 +637,11 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
       </div>
 
       <footer className="calc-footer">
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {toastMessage ?? ''}
+        </div>
         {toastMessage ? (
-          <span className="status-toast" role="status" aria-live="polite">
+          <span className="status-toast" aria-hidden="true">
             {toastMessage}
           </span>
         ) : (
@@ -605,6 +663,8 @@ export const SettingsBack = React.memo(SettingsBackInner, (prev, next) => {
     prev.settings === next.settings &&
     prev.fxState === next.fxState &&
     prev.isRefreshingFx === next.isRefreshingFx &&
+    prev.fxSyncResult === next.fxSyncResult &&
+    prev.fxCheckedAt === next.fxCheckedAt &&
     prev.archivedTabs === next.archivedTabs &&
     prev.appVersion === next.appVersion &&
     prev.isTauri === next.isTauri &&
@@ -622,6 +682,7 @@ export const SettingsBack = React.memo(SettingsBackInner, (prev, next) => {
     prev.onRefreshRates === next.onRefreshRates &&
     prev.onRestoreArchivedTab === next.onRestoreArchivedTab &&
     prev.onDeleteArchivedTab === next.onDeleteArchivedTab &&
-    prev.onFlipBack === next.onFlipBack
+    prev.onFlipBack === next.onFlipBack &&
+    prev.backButtonRef === next.backButtonRef
   );
 });

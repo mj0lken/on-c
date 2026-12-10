@@ -94,10 +94,15 @@ export const LandingPage: React.FC = () => {
   const calcFrameRef = useRef<HTMLDivElement>(null);
   const appRef = useRef<AppHandle>(null);
   const privacyDrawerRef = useRef<HTMLDivElement>(null);
+  const privacyBtnRef = useRef<HTMLButtonElement>(null);
+  const useAppModeLinkRef = useRef<HTMLAnchorElement>(null);
   const [isAppMode, setIsAppMode] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? isAppRouteLocation(window.location.pathname, window.location.search)
       : false
+  );
+  const [a11yMode, setA11yMode] = useState<boolean>(() =>
+    isAppMode ? Boolean(loadSavedSettings().accessibilityMode) : false
   );
 
   const [osIsDark, setOsIsDark] = useState<boolean>(() =>
@@ -131,6 +136,7 @@ export const LandingPage: React.FC = () => {
     isAppMode ? (loadSavedAppSize() ?? DEFAULT_APP_SIZE) : DEFAULT_APP_SIZE
   );
   const [isResizing, setIsResizing] = useState(false);
+  const [resizeAnnouncement, setResizeAnnouncement] = useState('');
 
   const appRouteHref = useMemo(() => getAppRouteHref(), []);
   const homeRouteHref = useMemo(() => getHomeRouteHref(), []);
@@ -172,12 +178,15 @@ export const LandingPage: React.FC = () => {
     const onPopState = () => {
       const nextAppMode = isAppRouteLocation(window.location.pathname, window.location.search);
       if (nextAppMode) {
-        calcThemeRef.current = loadSavedSettings().theme;
+        const saved = loadSavedSettings();
+        calcThemeRef.current = saved.theme;
+        setA11yMode(Boolean(saved.accessibilityMode));
         setPageTheme(loadPageTheme());
         setAppSize(loadSavedAppSize() ?? DEFAULT_APP_SIZE);
         tutorialRef.current?.yieldToVisitor();
       } else {
         calcThemeRef.current = 'dark';
+        setA11yMode(false);
         setPageTheme('light');
         setEverLandingMode(true);
       }
@@ -254,6 +263,10 @@ export const LandingPage: React.FC = () => {
     },
     [osIsDark]
   );
+
+  const handleCalcA11yChange = useCallback((enabled: boolean) => {
+    setA11yMode(enabled);
+  }, []);
 
   const reportCopyOutcome = useCallback((ok: boolean) => {
     if (copyTimerRef.current !== null) {
@@ -353,7 +366,9 @@ export const LandingPage: React.FC = () => {
       if (!isAppRouteLocation(window.location.pathname, window.location.search)) {
         window.history.pushState({}, '', appRouteHref);
       }
-      calcThemeRef.current = loadSavedSettings().theme;
+      const saved = loadSavedSettings();
+      calcThemeRef.current = saved.theme;
+      setA11yMode(Boolean(saved.accessibilityMode));
       setPageTheme(loadPageTheme());
       setAppSize(loadSavedAppSize() ?? DEFAULT_APP_SIZE);
       setIsAppMode(true);
@@ -374,15 +389,19 @@ export const LandingPage: React.FC = () => {
         window.history.pushState({}, '', homeRouteHref);
       }
       calcThemeRef.current = 'dark';
+      setA11yMode(false);
       setPageTheme('light');
       setEverLandingMode(true);
       setIsAppMode(false);
+      requestAnimationFrame(() => {
+        useAppModeLinkRef.current?.focus({ preventScroll: true });
+      });
     },
     [homeRouteHref]
   );
 
   const handleResizePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
+    (e: React.PointerEvent<HTMLButtonElement>) => {
       if (!isAppMode || e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
@@ -417,7 +436,7 @@ export const LandingPage: React.FC = () => {
     };
   }, []);
 
-  const handleResizePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+  const handleResizePointerMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     const drag = resizeDragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     // Symmetric resize around screen center keeps the corner locked 1:1 under the pointer
@@ -437,7 +456,7 @@ export const LandingPage: React.FC = () => {
     }
   }, []);
 
-  const finishResizeDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+  const finishResizeDrag = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     const drag = resizeDragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     if (resizeRafRef.current !== null) {
@@ -449,6 +468,7 @@ export const LandingPage: React.FC = () => {
     }
     setAppSize(drag.latest);
     persistAppSize(drag.latest);
+    setResizeAnnouncement(`Calculator resized to ${drag.latest.width} by ${drag.latest.height} pixels`);
     resizeDragRef.current = null;
     setIsResizing(false);
   }, []);
@@ -457,10 +477,11 @@ export const LandingPage: React.FC = () => {
     const reset = clampAppSize(DEFAULT_APP_SIZE.width, DEFAULT_APP_SIZE.height);
     setAppSize(reset);
     persistAppSize(reset);
+    setResizeAnnouncement(`Calculator size reset to ${reset.width} by ${reset.height} pixels`);
   }, []);
 
   const handleResizeKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
+    (e: React.KeyboardEvent<HTMLButtonElement>) => {
       const step = e.shiftKey ? 48 : 24;
       let next: SavedAppSize | null = null;
       if (e.key === 'ArrowRight') {
@@ -471,13 +492,14 @@ export const LandingPage: React.FC = () => {
         next = clampAppSize(appSize.width, appSize.height + step);
       } else if (e.key === 'ArrowUp') {
         next = clampAppSize(appSize.width, appSize.height - step);
-      } else if (e.key === 'Home' || e.key === '0') {
+      } else if (e.key === 'Home' || e.key === '0' || e.key === 'Enter' || e.key === ' ') {
         next = clampAppSize(DEFAULT_APP_SIZE.width, DEFAULT_APP_SIZE.height);
       }
       if (next) {
         e.preventDefault();
         setAppSize(next);
         persistAppSize(next);
+        setResizeAnnouncement(`Calculator size ${next.width} by ${next.height} pixels`);
       }
     },
     [appSize.width, appSize.height]
@@ -515,6 +537,7 @@ export const LandingPage: React.FC = () => {
       ref={pageRootRef}
       className={`landing-page ${isAppMode ? 'is-app-mode' : ''}`}
       data-page-theme={pageTheme}
+      data-a11y={a11yMode ? 'on' : 'off'}
     >
       {/* Top-Left Exit App Mode Icon in Expanded (`/app`) Mode */}
       {isAppMode && (
@@ -601,11 +624,12 @@ export const LandingPage: React.FC = () => {
       </div>
 
       {/* Center Stage: Calculator (always centered in viewport; resizable in `/app` mode) */}
-      <section
+      <main
         id="top"
         className="landing-center-stage"
         aria-label={isAppMode ? 'on/c calculator' : 'Live web calculator'}
       >
+        {isAppMode && <h1 className="sr-only">on/c Calculator</h1>}
         <div
           ref={calcFrameRef}
           className={`hero-calculator-frame ${isResizing ? 'is-resizing' : ''}`}
@@ -618,34 +642,39 @@ export const LandingPage: React.FC = () => {
             persistSession={isAppMode}
             onUserInteract={handleUserInteract}
             onCalcThemeChange={handleCalcThemeChange}
+            onCalcA11yChange={handleCalcA11yChange}
           />
 
           {isAppMode && (
-            <div
-              role="button"
-              tabIndex={0}
-              className="calc-resize-handle"
-              aria-label="Resize calculator"
-              title="Drag to resize · Double-click to reset"
-              onPointerDown={handleResizePointerDown}
-              onPointerMove={handleResizePointerMove}
-              onPointerUp={finishResizeDrag}
-              onPointerCancel={finishResizeDrag}
-              onDoubleClick={handleResizeReset}
-              onKeyDown={handleResizeKeyDown}
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path
-                  d="M10.5 3.5 3.5 10.5M10.5 7.5l-3 3"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </div>
+            <>
+              <button
+                type="button"
+                className="calc-resize-handle"
+                aria-label="Resize calculator — arrow keys to resize, Enter or Home to reset"
+                title="Drag to resize · Double-click to reset"
+                onPointerDown={handleResizePointerDown}
+                onPointerMove={handleResizePointerMove}
+                onPointerUp={finishResizeDrag}
+                onPointerCancel={finishResizeDrag}
+                onDoubleClick={handleResizeReset}
+                onKeyDown={handleResizeKeyDown}
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path
+                    d="M10.5 3.5 3.5 10.5M10.5 7.5l-3 3"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+              <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+                {resizeAnnouncement}
+              </span>
+            </>
           )}
         </div>
-      </section>
+      </main>
 
       {/* Bottom Band: Play/Pause/Loop + Expand Icons, Download + Brew Stack, & Footer */}
       <div className="landing-bottom-band" inert={isAppMode}>
@@ -698,6 +727,7 @@ export const LandingPage: React.FC = () => {
             </button>
 
             <a
+              ref={useAppModeLinkRef}
               href={appRouteHref}
               className="calc-under-icon-btn"
               onClick={handleEnterAppMode}
@@ -750,6 +780,19 @@ export const LandingPage: React.FC = () => {
                         strokeLinejoin="round"
                       />
                     </svg>
+                  ) : copyState === 'failed' ? (
+                    <>
+                      <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none">
+                        <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
+                        <path
+                          d="M8 5v3.5M8 11h.01"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <span className="brew-failed-label">Failed</span>
+                    </>
                   ) : (
                     <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none">
                       <rect
@@ -778,16 +821,95 @@ export const LandingPage: React.FC = () => {
           </div>
 
           <footer className="site-footer-wrap">
+            <div className="site-footer">
+              <span>
+                <strong>on/c</strong> · Inspired by{' '}
+                <a
+                  href={NUMI_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="site-footer-inline-link"
+                >
+                  Numi
+                </a>{' '}
+                · Free &amp; open source under the MIT License
+              </span>
+
+              <div className="site-footer-links">
+                <button
+                  ref={privacyBtnRef}
+                  type="button"
+                  className={`site-footer-btn ${isPrivacyOpen ? 'is-open' : ''}`}
+                  aria-expanded={isPrivacyOpen}
+                  aria-controls="footer-privacy-drawer"
+                  onClick={handleTogglePrivacy}
+                >
+                  Privacy
+                </button>
+                <a
+                  href={REPO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="site-footer-link"
+                >
+                  GitHub Repo
+                </a>
+                <a
+                  href={RELEASES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="site-footer-link"
+                >
+                  macOS Releases
+                </a>
+                <a
+                  href={`${REPO_URL}/issues`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="site-footer-link"
+                >
+                  Report an Issue
+                </a>
+              </div>
+            </div>
+
             <div
               ref={privacyDrawerRef}
               id="footer-privacy-drawer"
+              role="region"
+              aria-labelledby="privacy-drawer-title"
               className="footer-privacy-drawer"
               hidden
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && isPrivacyOpen) {
+                  e.preventDefault();
+                  void closePrivacyDrawerAnimated();
+                  privacyBtnRef.current?.focus({ preventScroll: true });
+                }
+              }}
             >
               <div className="privacy-panel">
+                <button
+                  type="button"
+                  className="privacy-close-btn"
+                  aria-label="Close privacy details"
+                  onClick={() => {
+                    void closePrivacyDrawerAnimated();
+                    privacyBtnRef.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 4l8 8M12 4l-8 8"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
                 <div>
                   <span className="section-eyebrow">Local-First Privacy</span>
-                  <h2 className="section-title">
+                  <h2 id="privacy-drawer-title" className="section-title">
                     Saved in your browser. Zero data collected.
                   </h2>
                   <p className="section-desc">
@@ -823,57 +945,6 @@ export const LandingPage: React.FC = () => {
                     </span>
                   </li>
                 </ul>
-              </div>
-            </div>
-
-            <div className="site-footer">
-              <span>
-                <strong>on/c</strong> · Inspired by{' '}
-                <a
-                  href={NUMI_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="site-footer-inline-link"
-                >
-                  Numi
-                </a>{' '}
-                · Free &amp; open source under the MIT License
-              </span>
-
-              <div className="site-footer-links">
-                <button
-                  type="button"
-                  className={`site-footer-btn ${isPrivacyOpen ? 'is-open' : ''}`}
-                  aria-expanded={isPrivacyOpen}
-                  aria-controls="footer-privacy-drawer"
-                  onClick={handleTogglePrivacy}
-                >
-                  Privacy
-                </button>
-                <a
-                  href={REPO_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="site-footer-link"
-                >
-                  GitHub Repo
-                </a>
-                <a
-                  href={RELEASES_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="site-footer-link"
-                >
-                  macOS Releases
-                </a>
-                <a
-                  href={`${REPO_URL}/issues`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="site-footer-link"
-                >
-                  Report an Issue
-                </a>
               </div>
             </div>
           </footer>

@@ -18,13 +18,6 @@ import {
   ThemePreference,
 } from './types';
 import {
-  ExchangeRatesState,
-  fetchLiveExchangeRates,
-  isAutoSyncDue,
-  isWithinMinInterval,
-  getInitialRates,
-} from './engine/currencies';
-import {
   createArchivedTab,
   isTabWorthArchiving,
   pruneExpiredArchives,
@@ -61,6 +54,7 @@ import { SymbolToolbar, SymbolToolbarHandle } from './components/SymbolToolbar';
 import { UnitsMenu, UnitsMenuHandle } from './components/UnitsMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import { useFxRates } from './hooks/useFxRates';
 import { useWingLayout } from './hooks/useWingLayout';
 
 const HelpDialog = lazy(() =>
@@ -97,12 +91,22 @@ export interface AppProps {
   persistSession?: boolean;
   onUserInteract?: () => void;
   onCalcThemeChange?: (theme: ThemePreference) => void;
+  onCalcA11yChange?: (enabled: boolean) => void;
 }
 
 const LIVE_TOUR_TAB_ID = 'tab-live-tour';
 
 export const App = React.memo(forwardRef<AppHandle, AppProps>(
-  ({ embeddedInSite = false, persistSession = true, onUserInteract, onCalcThemeChange }, ref) => {
+  (
+    {
+      embeddedInSite = false,
+      persistSession = true,
+      onUserInteract,
+      onCalcThemeChange,
+      onCalcA11yChange,
+    },
+    ref
+  ) => {
     const [settings, setSettings] = useState<CalculatorSettings>(() =>
       persistSession ? loadSavedSettings() : { ...DEFAULT_SETTINGS }
     );
@@ -115,10 +119,6 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
     const [activeTabId, setActiveTabId] = useState<string>(() =>
       persistSession ? loadSavedActiveTabId(tabs) : (tabs[0]?.id ?? 'tab-welcome')
     );
-    const [fxState, setFxState] = useState<ExchangeRatesState>(() =>
-      getInitialRates(persistSession)
-    );
-    const [isRefreshingFx, setIsRefreshingFx] = useState(false);
 
     const [isFlipped, setIsFlipped] = useState(false);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -185,6 +185,7 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
     const symbolToolbarRef = useRef<SymbolToolbarHandle>(null);
     const unitsMenuRef = useRef<UnitsMenuHandle>(null);
     const helpDialogRef = useRef<HelpDialogHandle>(null);
+    const settingsBackBtnRef = useRef<HTMLButtonElement>(null);
     const pendingHelpFilterRef = useRef<{ query: string; categories?: HelpCategoryId[] } | null>(
       null
     );
@@ -427,37 +428,10 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
       return () => window.clearInterval(timer);
     }, [hasArchivedTabs, settings.archiveRetentionDays]);
 
-    const fxStateRef = useRef(fxState);
-    fxStateRef.current = fxState;
-
-    const handleRefreshRates = useCallback(
-      async (notifyUser = false) => {
-        const current = fxStateRef.current;
-        // Manual sync: don't hit the providers more than once per 12h — rates only change daily.
-        if (notifyUser && isWithinMinInterval(current)) {
-          showToast('FX rates are up to date');
-          return;
-        }
-        if (!notifyUser && !isAutoSyncDue(current)) return;
-        setIsRefreshingFx(true);
-        const updated = await fetchLiveExchangeRates(persistSession);
-        setIsRefreshingFx(false);
-        if (updated) {
-          setFxState(updated);
-          if (notifyUser) showToast('FX rates are up to date');
-        } else if (notifyUser) {
-          showToast('Offline — using cached FX rates');
-        }
-      },
-      [showToast, persistSession]
-    );
-
-    // Auto-sync on load, then check hourly (cheap local check; only fetches when due).
-    useEffect(() => {
-      void handleRefreshRates(false);
-      const timer = window.setInterval(() => void handleRefreshRates(false), 60 * 60 * 1000);
-      return () => window.clearInterval(timer);
-    }, [handleRefreshRates]);
+    const { fxState, isRefreshingFx, fxSyncResult, fxCheckedAt, refreshManualRates } = useFxRates({
+      persistSession,
+      onNotify: showToast,
+    });
 
     const activeTab = useMemo(
       () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -913,6 +887,9 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
           if (patch.theme !== undefined) {
             onCalcThemeChange?.(patch.theme);
           }
+          if (patch.accessibilityMode !== undefined) {
+            onCalcA11yChange?.(Boolean(patch.accessibilityMode));
+          }
         },
         setThemeFromSite: (theme: ThemePreference) => {
           setSettings((prev) => ({ ...prev, theme }));
@@ -942,7 +919,7 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
             return;
           }
           e.preventDefault();
-          setIsFlipped(false);
+          closeSettings();
           return;
         }
 
@@ -971,7 +948,8 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
         if (mod && e.key === ',') {
           e.preventDefault();
           onUserInteract?.();
-          setIsFlipped((v) => !v);
+          if (isFlipped) closeSettings();
+          else openSettings();
           return;
         }
 
@@ -1034,8 +1012,11 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
         if (patch.theme !== undefined) {
           onCalcThemeChange?.(patch.theme);
         }
+        if (patch.accessibilityMode !== undefined) {
+          onCalcA11yChange?.(Boolean(patch.accessibilityMode));
+        }
       },
-      [onCalcThemeChange]
+      [onCalcThemeChange, onCalcA11yChange]
     );
 
     const closeHelp = useCallback(() => {
@@ -1049,8 +1030,20 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
       setIsHelpOpen(true);
     }, []);
 
-    const openSettings = useCallback(() => setIsFlipped(true), []);
-    const closeSettings = useCallback(() => setIsFlipped(false), []);
+    const openSettings = useCallback(() => {
+      setIsFlipped(true);
+      requestAnimationFrame(() => {
+        settingsBackBtnRef.current?.focus({ preventScroll: true });
+      });
+    }, []);
+    const closeSettings = useCallback(() => {
+      setIsFlipped(false);
+      requestAnimationFrame(() => {
+        stageRef.current
+          ?.querySelector<HTMLButtonElement>('[data-tour-target="settings-btn"]')
+          ?.focus({ preventScroll: true });
+      });
+    }, []);
     const handleChangeAnswerColRatio = useCallback(
       (ratio: number) => handleUpdateSettings({ answerColRatio: ratio }),
       [handleUpdateSettings]
@@ -1079,9 +1072,6 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
     const handleOpenReleasePage = useCallback(() => {
       void openReleasePage(updateAvailableVersion ?? appVersion);
     }, [openReleasePage, updateAvailableVersion, appVersion]);
-    const handleManualRefreshRates = useCallback(() => {
-      void handleRefreshRates(true);
-    }, [handleRefreshRates]);
 
     const unitsPortalTarget =
       unitsPlacement === 'wing' ? (mountUnitsWing ? rightWingSlot : null) : bottomTraySlot;
@@ -1140,6 +1130,7 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
           .join(' ')}
         data-calc-theme={settings.theme}
         data-calc-resolved={resolvedCalcTheme}
+        data-a11y={settings.accessibilityMode ? 'on' : 'off'}
         onPointerDownCapture={handleStageTrustedInteract}
         onKeyDownCapture={handleStageTrustedInteract}
       >
@@ -1154,83 +1145,90 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
           <div ref={perspectiveRef} className="calc-perspective">
             <div className={`calc-flipper ${isFlipped ? 'is-flipped' : ''}`}>
               {/* FRONT FACE: Calculator */}
-              <main
-                className="calc-face calc-face-front"
-                aria-label="on/c Calculator"
-                inert={isFlipped}
-              >
-                <TabBar
-                  tabs={tabs}
-                  activeTabId={activeTab.id}
-                  canCloseActiveTab={canCloseActiveTab}
-                  isTabWorthArchiving={isTabWorthArchiving}
-                  isTauri={isTauri}
-                  updateAvailableVersion={updateAvailableVersion}
-                  isInstallingUpdate={isInstallingUpdate}
-                  onReviewUpdate={openSettings}
-                  onSelectTab={setActiveTabId}
-                  onAddTab={handleAddTab}
-                  onCloseTab={handleCloseTab}
-                  onRenameTab={handleRenameTab}
-                  onFlipToSettings={openSettings}
-                />
-
-                <CalculatorSheet
-                  ref={sheetRef}
-                  tabId={activeTab.id}
-                  rows={activeTab.rows}
-                  evaluatedRows={evaluatedRows}
-                  nextAutoVarIndex={activeTab.nextAutoVarIndex}
-                  settings={settings}
-                  tourTypingRowId={tourTypingRowId}
-                  onUpdateRows={updateActiveTabRows}
-                  onChangeAnswerColRatio={handleChangeAnswerColRatio}
-                  onOpenHelp={openManualHelp}
-                  onOpenCharPicker={handleOpenCharPicker}
-                  onOpenUnits={handleOpenUnits}
-                  onNotify={showToast}
-                />
-
-                <div
-                  ref={setBottomTraySlot}
-                  className={`calc-bottom-tray-host${hasActiveTray ? ' is-open' : ''}`}
-                />
-
-                <footer className="calc-footer">
-                  <SymbolToolbar
-                    ref={symbolToolbarRef}
-                    isOpen={displayCharOpen}
-                    placement={charPlacement}
-                    portalTarget={charPortalTarget}
-                    onOpenChange={handleCharOpenChange}
-                    onInsertSymbol={handleInsertSymbol}
-                    onRestoreSheetFocus={handleRestoreSheetFocus}
-                    afterCharSlot={afterCharSlot}
+              {React.createElement(
+                embeddedInSite ? 'section' : 'main',
+                {
+                  className: 'calc-face calc-face-front',
+                  'aria-label': 'on/c Calculator',
+                  inert: isFlipped,
+                },
+                <>
+                  <TabBar
+                    tabs={tabs}
+                    activeTabId={activeTab.id}
+                    canCloseActiveTab={canCloseActiveTab}
+                    isTabWorthArchiving={isTabWorthArchiving}
+                    isTauri={isTauri}
+                    updateAvailableVersion={updateAvailableVersion}
+                    isInstallingUpdate={isInstallingUpdate}
+                    onReviewUpdate={openSettings}
+                    onSelectTab={setActiveTabId}
+                    onAddTab={handleAddTab}
+                    onCloseTab={handleCloseTab}
+                    onRenameTab={handleRenameTab}
+                    onFlipToSettings={openSettings}
                   />
 
-                  <div className="footer-right">
-                    <div className="footer-status">
-                      {toastMessage ? (
-                        <span className="status-toast" role="status" aria-live="polite">
-                          {toastMessage}
-                        </span>
-                      ) : sheetTotalText ? (
-                        <span className="footer-total">Total: {sheetTotalText}</span>
-                      ) : (
-                        <span className="footer-muted">Type /help for syntax</span>
-                      )}
-                    </div>
+                  <CalculatorSheet
+                    ref={sheetRef}
+                    tabId={activeTab.id}
+                    rows={activeTab.rows}
+                    evaluatedRows={evaluatedRows}
+                    nextAutoVarIndex={activeTab.nextAutoVarIndex}
+                    settings={settings}
+                    tourTypingRowId={tourTypingRowId}
+                    onUpdateRows={updateActiveTabRows}
+                    onChangeAnswerColRatio={handleChangeAnswerColRatio}
+                    onOpenHelp={openManualHelp}
+                    onOpenCharPicker={handleOpenCharPicker}
+                    onOpenUnits={handleOpenUnits}
+                    onNotify={showToast}
+                  />
 
-                    <ExportMenu
-                      tab={activeTab}
-                      evaluatedRows={evaluatedRows}
-                      totalText={sheetTotalText}
-                      isTauri={isTauri}
-                      onNotify={showToast}
+                  <div
+                    ref={setBottomTraySlot}
+                    className={`calc-bottom-tray-host${hasActiveTray ? ' is-open' : ''}`}
+                  />
+
+                  <footer className="calc-footer">
+                    <SymbolToolbar
+                      ref={symbolToolbarRef}
+                      isOpen={displayCharOpen}
+                      placement={charPlacement}
+                      portalTarget={charPortalTarget}
+                      onOpenChange={handleCharOpenChange}
+                      onInsertSymbol={handleInsertSymbol}
+                      onRestoreSheetFocus={handleRestoreSheetFocus}
+                      afterCharSlot={afterCharSlot}
                     />
-                  </div>
-                </footer>
-              </main>
+
+                    <div className="footer-right">
+                      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+                        {toastMessage ?? ''}
+                      </div>
+                      <div className="footer-status">
+                        {toastMessage ? (
+                          <span className="status-toast" aria-hidden="true">
+                            {toastMessage}
+                          </span>
+                        ) : sheetTotalText ? (
+                          <span className="footer-total">Total: {sheetTotalText}</span>
+                        ) : (
+                          <span className="footer-muted">Type /help for syntax</span>
+                        )}
+                      </div>
+
+                      <ExportMenu
+                        tab={activeTab}
+                        evaluatedRows={evaluatedRows}
+                        totalText={sheetTotalText}
+                        isTauri={isTauri}
+                        onNotify={showToast}
+                      />
+                    </div>
+                  </footer>
+                </>
+              )}
 
               {/* BACK FACE: Settings (180° Y-axis rotated) */}
               <aside
@@ -1243,6 +1241,8 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
                   settings={settings}
                   fxState={fxState}
                   isRefreshingFx={isRefreshingFx}
+                  fxSyncResult={fxSyncResult}
+                  fxCheckedAt={fxCheckedAt}
                   archivedTabs={archivedTabs}
                   appVersion={appVersion}
                   isTauri={isTauri}
@@ -1257,10 +1257,11 @@ export const App = React.memo(forwardRef<AppHandle, AppProps>(
                   onInstallUpdate={handleInstallUpdate}
                   onOpenReleasePage={handleOpenReleasePage}
                   onUpdateSettings={handleUpdateSettings}
-                  onRefreshRates={handleManualRefreshRates}
+                  onRefreshRates={refreshManualRates}
                   onRestoreArchivedTab={handleRestoreArchivedTab}
                   onDeleteArchivedTab={handleDeleteArchivedTab}
                   onFlipBack={closeSettings}
+                  backButtonRef={settingsBackBtnRef}
                 />
               </aside>
             </div>

@@ -19,6 +19,8 @@ export interface CalculatorSettings {
   answerColRatio: number;
   /** Desktop (Tauri) only: show macOS menu bar icon to open on/c. */
   showMenuBarIcon: boolean;
+  /** Opt-in WCAG 2.2 AA accessibility mode (strict contrast, >=24px targets, debounced result announcements). */
+  accessibilityMode?: boolean;
   archiveRetentionDays: ArchiveRetentionDays;
 }
 

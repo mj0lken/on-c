@@ -326,6 +326,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = React.memo(({
         title="Export sheet (.md, .csv, copy)"
         aria-haspopup="menu"
         aria-expanded={isOpen}
+        aria-controls={menuId}
         onPointerDown={(e) => {
           pointerPressedRef.current = true;
           e.preventDefault();

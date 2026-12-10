@@ -87,7 +87,8 @@ function computeResultDisplay(
   const showBadge = Boolean(ev.autoVar && ev.isAutoVarReferenced);
   const badgePx = showBadge && ev.autoVar ? Math.ceil(ev.autoVar.length * 5.7 + 9) + 5 : 0;
   const charAdvancePx = CHAR_ADVANCE_BY_FONT_SIZE[settings.fontSize];
-  const availPx = sheetWidth * answerColRatio - 44 - badgePx;
+  const rightGutterPx = settings.accessibilityMode ? 50 : 44;
+  const availPx = sheetWidth * answerColRatio - rightGutterPx - badgePx;
   const maxChars = Math.max(2, Math.floor(availPx / charAdvancePx));
   const compact =
     formatted.length > maxChars && ev.value
@@ -181,12 +182,15 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
   const [rejectedRowId, setRejectedRowId] = useState<string | null>(null);
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const [sheetWidth, setSheetWidth] = useState<number>(490);
+  const [liveStatus, setLiveStatus] = useState<string>('');
 
   const cursorRef = useRef<CursorState>({
     rowIndex: Math.max(0, rows.length - 1),
     start: rows[rows.length - 1]?.text.length ?? 0,
     end: rows[rows.length - 1]?.text.length ?? 0,
   });
+  const insertionTargetRef = useRef<CursorState>(cursorRef.current);
+  const tabTraversalDirRef = useRef<'backward' | 'forward' | null>(null);
 
   const inputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
   const paneRef = useRef<HTMLDivElement>(null);
@@ -370,6 +374,20 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     };
   }, [syncRowHeights, syncScrollFades]);
 
+  // Announce active-row math results on a 300ms debounce ONLY when Accessibility Mode (AA) is enabled
+  const activeFormatted = evaluatedRows[focusedRowIndex]?.formatted ?? '';
+  useEffect(() => {
+    if (!settings.accessibilityMode) {
+      setLiveStatus('');
+      return;
+    }
+    if (!activeFormatted) return;
+    const timer = window.setTimeout(() => {
+      setLiveStatus(`Line ${focusedRowIndex + 1}: ${activeFormatted}`);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [settings.accessibilityMode, focusedRowIndex, activeFormatted]);
+
   // Apply pending programmatic focus & selection after row split/merge/insert
   useEffect(() => {
     const pending = pendingFocusRef.current;
@@ -382,7 +400,9 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
       const idx = rows.findIndex((r) => r.id === pending.rowId);
       if (idx >= 0) {
         setFocusedRowIndex(idx);
-        cursorRef.current = { rowIndex: idx, start: pending.start, end: pending.end };
+        const nextCursor = { rowIndex: idx, start: pending.start, end: pending.end };
+        cursorRef.current = nextCursor;
+        insertionTargetRef.current = nextCursor;
       }
       pendingFocusRef.current = null;
     }
@@ -394,7 +414,9 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     const lastIdx = Math.max(0, rows.length - 1);
     const len = rows[lastIdx]?.text.length ?? 0;
     setFocusedRowIndex(lastIdx);
-    cursorRef.current = { rowIndex: lastIdx, start: len, end: len };
+    const nextCursor = { rowIndex: lastIdx, start: len, end: len };
+    cursorRef.current = nextCursor;
+    insertionTargetRef.current = nextCursor;
     syncRowHeights(true);
     scrollToBottom();
 
@@ -797,6 +819,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     try {
       await navigator.clipboard.writeText(evalRow.formatted);
       setCopiedRowId(evalRow.rowId);
+      setLiveStatus(`Copied ${evalRow.formatted}`);
       onNotify(`Copied ${evalRow.formatted}`);
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = window.setTimeout(() => {
@@ -815,11 +838,16 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
       return;
     }
 
-    const { rowIndex: targetRowIndex, start, end } = cursorRef.current;
+    const targetCursor =
+      insertionTargetRef.current.rowIndex > clickedIndex
+        ? insertionTargetRef.current
+        : cursorRef.current;
+    const { rowIndex: targetRowIndex, start, end } = targetCursor;
 
     // Enforce: cannot reference backwards into rows at or before the clicked answer!
     if (targetRowIndex <= clickedIndex) {
       setRejectedRowId(evalRow.rowId);
+      setLiveStatus('Move cursor to a row below this answer to reference it');
       onNotify('Move cursor to a row below this answer to reference it');
       if (rejectedTimerRef.current !== null) window.clearTimeout(rejectedTimerRef.current);
       rejectedTimerRef.current = window.setTimeout(() => {
@@ -930,19 +958,33 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
 
   const stableOnRowFocus = useCallback((rowIndex: number, el: HTMLTextAreaElement) => {
     setFocusedRowIndex(rowIndex);
-    cursorRef.current = {
+    const nextCursor = {
       rowIndex,
       start: el.selectionStart ?? el.value.length,
       end: el.selectionEnd ?? el.value.length,
     };
+    cursorRef.current = nextCursor;
+    if (
+      tabTraversalDirRef.current !== 'backward' ||
+      rowIndex >= insertionTargetRef.current.rowIndex
+    ) {
+      insertionTargetRef.current = nextCursor;
+    }
   }, []);
 
   const stableOnCursorSync = useCallback((rowIndex: number, el: HTMLTextAreaElement) => {
-    cursorRef.current = {
+    const nextCursor = {
       rowIndex,
       start: el.selectionStart ?? el.value.length,
       end: el.selectionEnd ?? el.value.length,
     };
+    cursorRef.current = nextCursor;
+    if (
+      tabTraversalDirRef.current !== 'backward' ||
+      rowIndex >= insertionTargetRef.current.rowIndex
+    ) {
+      insertionTargetRef.current = nextCursor;
+    }
   }, []);
 
   const stableOnTextChange = useCallback(
@@ -1012,6 +1054,9 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
   return (
     <div
       ref={paneRef}
+      id={`tabpanel-${tabId}`}
+      role="tabpanel"
+      aria-labelledby={`tab-${tabId}`}
       className={[
         'sheet-pane',
         divider.isDragging ? 'is-resizing-cols' : '',
@@ -1020,9 +1065,22 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
         .filter(Boolean)
         .join(' ')}
       style={{ '--answer-pane-width': divider.answerPanePct } as React.CSSProperties}
+      onKeyDownCapture={(e) => {
+        if (e.key === 'Tab') {
+          tabTraversalDirRef.current = e.shiftKey ? 'backward' : 'forward';
+        } else {
+          tabTraversalDirRef.current = null;
+        }
+      }}
+      onPointerDownCapture={() => {
+        tabTraversalDirRef.current = null;
+      }}
       onPointerMove={divider.onPanePointerMove}
       onPointerLeave={divider.onPanePointerLeave}
     >
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveStatus}
+      </div>
       {!isStarterOnlySheet && (
         <div
           className={`sheet-col-divider ${divider.isDragging ? 'is-dragging' : ''}`}
@@ -1030,6 +1088,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
           aria-orientation="vertical"
           aria-label="Resize answer column"
           aria-valuenow={Math.round(divider.liveRatio * 100)}
+          aria-valuetext={`Answer column ${Math.round(divider.liveRatio * 100)}% of sheet width`}
           aria-valuemin={22}
           aria-valuemax={68}
           tabIndex={0}
@@ -1043,8 +1102,6 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
         ref={scrollerRef}
         className="sheet-scroller"
         data-tour-target="sheet"
-        role="tabpanel"
-        aria-labelledby={`tab-${tabId}`}
         onScroll={(e) => {
           syncScrollFades();
           const el = e.currentTarget;
@@ -1175,6 +1232,7 @@ function areSheetRowPropsEqual(prev: SheetRowItemProps, next: SheetRowItemProps)
     prev.settings.fontSize === next.settings.fontSize &&
     prev.settings.precision === next.settings.precision &&
     prev.settings.thousandsSeparator === next.settings.thousandsSeparator &&
+    prev.settings.accessibilityMode === next.settings.accessibilityMode &&
     areEvaluatedRowsEqual(prev.ev, next.ev) &&
     prev.registerInputRef === next.registerInputRef &&
     prev.onRowFocus === next.onRowFocus &&
@@ -1302,6 +1360,8 @@ const SheetRowItem = React.memo<SheetRowItemProps>(
             autoComplete="off"
             autoCorrect="off"
             aria-label={`Line ${rowIndex + 1} expression`}
+            aria-invalid={ev?.refError ? true : undefined}
+            aria-describedby={ev?.refError ? `ref-err-${rowId}` : undefined}
             onScroll={(e) => {
               if (e.currentTarget.scrollTop !== 0) {
                 e.currentTarget.scrollTop = 0;
@@ -1310,7 +1370,10 @@ const SheetRowItem = React.memo<SheetRowItemProps>(
             onFocus={(e) => onRowFocus(rowIndex, e.currentTarget)}
             onClick={(e) => onCursorSync(rowIndex, e.currentTarget)}
             onSelect={(e) => onCursorSync(rowIndex, e.currentTarget)}
-            onKeyUp={(e) => onCursorSync(rowIndex, e.currentTarget)}
+            onKeyUp={(e) => {
+              if (e.key === 'Tab' || e.key === 'Shift') return;
+              onCursorSync(rowIndex, e.currentTarget);
+            }}
             onChange={(e) => onTextChange(rowIndex, e.target.value, e.currentTarget)}
             onKeyDown={(e) => onKeyDown(e, rowIndex)}
             onPaste={(e) => onPaste(e, rowIndex)}
@@ -1320,7 +1383,12 @@ const SheetRowItem = React.memo<SheetRowItemProps>(
         {!isSeparator && !isHeading && !isStarterPlaceholder && (
           <div className="result-cell">
             {ev?.refError ? (
-              <span className="result-ref-error" title={ev.refError}>
+              <span
+                id={`ref-err-${rowId}`}
+                role="alert"
+                className="result-ref-error"
+                title={ev.refError}
+              >
                 ↑ can’t ref below
               </span>
             ) : ev?.kind === 'command' ? (

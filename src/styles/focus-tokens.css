@@ -1,0 +1,73 @@
+/* Two-color keyboard focus ring tokens (light, dark, and forced-colors) */
+:root {
+  --focus-ring-color-light: #b91c1c;
+  --focus-ring-halo-light: rgba(255, 255, 255, 0.92);
+  --focus-ring-color-dark: #8ad444;
+  --focus-ring-halo-dark: rgba(20, 21, 24, 0.92);
+
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-color: var(--focus-ring-color-light);
+  --focus-ring-halo: var(--focus-ring-halo-light);
+
+  @media (prefers-color-scheme: dark) {
+    &:not([data-color-scheme='light']):not(:has(> head > meta[name='color-scheme'][content='light'])) {
+      --focus-ring-color: var(--focus-ring-color-dark);
+      --focus-ring-halo: var(--focus-ring-halo-dark);
+    }
+  }
+
+  &:is([data-color-scheme='dark'], :has(> head > meta[name='color-scheme'][content='dark'])) {
+    --focus-ring-color: var(--focus-ring-color-dark);
+    --focus-ring-halo: var(--focus-ring-halo-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --focus-ring-color: light-dark(var(--focus-ring-color-light), var(--focus-ring-color-dark));
+    --focus-ring-halo: light-dark(var(--focus-ring-halo-light), var(--focus-ring-halo-dark));
+  }
+}
+
+.calculator-theme-scope:is([data-calc-resolved='dark'], [data-calc-theme='dark']:not([data-calc-resolved]))
+  :is(.calc-face, .calc-side-wing, .calc-bottom-tray, .help-dialog, [popover].symbol-more-popover, [popover].export-menu-popover, [popover].help-info-popover, [popover].update-hint-popover) {
+  --focus-ring-color: var(--focus-ring-color-dark);
+  --focus-ring-halo: var(--focus-ring-halo-dark);
+}
+
+.calculator-theme-scope:is([data-calc-resolved='light'], [data-calc-theme='light']:not([data-calc-resolved]))
+  :is(.calc-face, .calc-side-wing, .calc-bottom-tray, .help-dialog, [popover].symbol-more-popover, [popover].export-menu-popover, [popover].help-info-popover, [popover].update-hint-popover) {
+  --focus-ring-color: var(--focus-ring-color-light);
+  --focus-ring-halo: var(--focus-ring-halo-light);
+}
+
+.landing-page[data-page-theme='dark'] {
+  --focus-ring-color: var(--focus-ring-color-dark);
+  --focus-ring-halo: var(--focus-ring-halo-dark);
+}
+
+.landing-page[data-page-theme='light'] {
+  --focus-ring-color: var(--focus-ring-color-light);
+  --focus-ring-halo: var(--focus-ring-halo-light);
+}
+
+@media (forced-colors: active) {
+  :root,
+  .calculator-theme-scope,
+  .landing-page {
+    --focus-ring-color: Highlight;
+    --focus-ring-halo: Canvas;
+  }
+}
+
+/* Shared visually-hidden utility for screen-reader labels & live regions */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

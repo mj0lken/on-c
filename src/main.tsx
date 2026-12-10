@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/fonts.css';
+import './styles/focus-tokens.css';
 import { RootShell } from './RootShell';
 import './styles/app.css';
 

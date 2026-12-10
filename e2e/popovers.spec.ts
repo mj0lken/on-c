@@ -870,3 +870,157 @@ test('landing page always resets to default dark theme and only /app persists lo
 
   await freshContext.close();
 });
+
+test('Accessibility Mode (AA) works across Light & Dark, persists on /app, and enlarges targets to >= 24px', async ({
+  browser,
+}) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+
+  await page.goto('/app');
+  await expect(page.locator('.app-stage')).toHaveAttribute('data-a11y', 'off');
+
+  // Flip to Settings and enable AA mode in Dark theme
+  await page.locator('[data-tour-target="settings-btn"]').click();
+  await expect(page.locator('[data-tour-target="settings-back"]')).toBeFocused();
+
+  // Currency Sync button gives tactile .is-checking feedback ("Syncing…") and updates status
+  const syncBtn = page.locator('.fx-sync-btn');
+  await expect(syncBtn).toHaveText('Sync');
+  await syncBtn.click();
+  await expect(syncBtn).toHaveClass(/is-checking/);
+  await expect(syncBtn).toHaveText('Syncing…');
+  await expect(page.locator('.fx-setting-desc')).toContainText('Syncing FX rates…');
+  await expect(syncBtn).toHaveText('Sync');
+  await expect(page.locator('.fx-setting-desc')).toContainText('checked just now');
+
+  const aaToggle = page.locator('[data-tour-target="settings-a11y-toggle"]');
+  await expect(aaToggle).toHaveAttribute('aria-pressed', 'false');
+  await aaToggle.hover();
+  const aaTipPlacement = await aaToggle.evaluate((el) => {
+    const cs = getComputedStyle(el, '::after');
+    const bodyRect = el.closest('.settings-body')!.getBoundingClientRect();
+    const btnRect = el.getBoundingClientRect();
+    return {
+      top: parseFloat(cs.top),
+      bottom: cs.bottom,
+      btnBottomInBody: btnRect.bottom - bodyRect.top,
+      bodyHeight: bodyRect.height,
+    };
+  });
+  expect(aaTipPlacement.top).toBeGreaterThan(0);
+  expect(aaTipPlacement.btnBottomInBody + 28).toBeLessThan(aaTipPlacement.bodyHeight);
+  await aaToggle.click();
+  await expect(aaToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.app-stage')).toHaveAttribute('data-a11y', 'on');
+  await expect(page.locator('.landing-page')).toHaveAttribute('data-a11y', 'on');
+
+  // Switch to Light theme while AA remains on
+  await page.locator('[data-tour-target="settings-theme-light"]').click();
+  await expect(page.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'light');
+  await expect(page.locator('.app-stage')).toHaveAttribute('data-a11y', 'on');
+
+  // Flip back restores focus to settings button
+  await page.locator('[data-tour-target="settings-back"]').click();
+  await expect(page.locator('[data-tour-target="settings-btn"]')).toBeFocused();
+
+  // Reload /app and verify AA mode persisted
+  await page.reload();
+  await expect(page.locator('.app-stage')).toHaveAttribute('data-a11y', 'on');
+  await expect(page.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'light');
+
+  // Verify >= 24x24px targets in AA mode
+  const tabPillBox = await page.locator('.tab-pill.is-selected').boundingBox();
+  expect(tabPillBox!.height).toBeGreaterThanOrEqual(24);
+  const copyBtnBox = await page.locator('.copy-mini-btn').first().boundingBox();
+  expect(copyBtnBox!.width).toBeGreaterThanOrEqual(24);
+  expect(copyBtnBox!.height).toBeGreaterThanOrEqual(24);
+
+  // Exiting /app returns focus to "Use in app mode" and resets landing page data-a11y to off
+  await page.getByRole('link', { name: 'Exit app mode' }).click();
+  await expect(page.locator('.landing-page')).toHaveAttribute('data-a11y', 'off');
+  await expect(page.getByRole('link', { name: 'Use in app mode' })).toBeFocused();
+
+  await ctx.close();
+
+  // First-start OS `prefers-contrast: more` auto-enables AA once, then respects manual off on reload
+  const hcCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const hcPage = await hcCtx.newPage();
+  await hcPage.addInitScript(() => {
+    const orig = window.matchMedia.bind(window);
+    window.matchMedia = ((q: string) => {
+      if (q === '(prefers-contrast: more)') {
+        return {
+          matches: true,
+          media: q,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        } as MediaQueryList;
+      }
+      return orig(q);
+    }) as typeof window.matchMedia;
+  });
+  await hcPage.goto('/app');
+  await expect(hcPage.locator('.app-stage')).toHaveAttribute('data-a11y', 'on');
+  await hcPage.locator('[data-tour-target="settings-btn"]').click();
+  await hcPage.locator('[data-tour-target="settings-a11y-toggle"]').click();
+  await expect(hcPage.locator('.app-stage')).toHaveAttribute('data-a11y', 'off');
+  await hcPage.reload();
+  await expect(hcPage.locator('.app-stage')).toHaveAttribute('data-a11y', 'off');
+  await hcCtx.close();
+});
+
+test('Keyboard accessibility: TabBar Home/End/F2/Delete, Shift+Tab ans insertion, and Privacy drawer Escape', async ({
+  page,
+}) => {
+  await page.goto('/app');
+
+  // 1) TabBar keyboard shortcuts (Home, End, F2, Delete)
+  await page.getByRole('button', { name: 'New sheet tab' }).click();
+  await expect(page.locator('.expr-input').first()).toBeFocused();
+  const tabs = page.locator('[role="tab"]');
+  await expect(tabs).toHaveCount(2);
+  await tabs.nth(1).focus();
+  await expect(tabs.nth(1)).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.nth(0)).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('F2');
+  await expect(page.locator('.tab-rename-input')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await tabs.nth(1).focus();
+  await page.keyboard.press('Delete');
+  await expect(tabs).toHaveCount(1);
+
+  // 2) Shift+Tab from a lower row to an earlier result-chip preserves insertion target
+  await page.getByRole('button', { name: 'New sheet tab' }).click();
+  const row0 = page.locator('.expr-input').nth(0);
+  await row0.fill('10 + 5');
+  await row0.press('Enter');
+  const row1 = page.locator('.expr-input').nth(1);
+  await row1.fill('2 * ');
+  // Shift+Tab backward from row1 across row0 preserves row1 as the insertion target for row0's result-chip
+  await page.keyboard.press('Shift+Tab');
+  const firstChip = page.locator('.result-chip').first();
+  await firstChip.focus();
+  await expect(firstChip).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.expr-input').nth(1)).toHaveValue(/2 \* ans1/);
+
+  // 3) Privacy drawer Escape closes and restores focus to Privacy button
+  await page.goto('/');
+  const privacyBtn = page.getByRole('button', { name: 'Privacy' });
+  await privacyBtn.click();
+  const closePrivacy = page.getByRole('button', { name: 'Close privacy details' });
+  await expect(closePrivacy).toBeVisible();
+  await closePrivacy.focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#footer-privacy-drawer')).toBeHidden();
+  await expect(privacyBtn).toBeFocused();
+});

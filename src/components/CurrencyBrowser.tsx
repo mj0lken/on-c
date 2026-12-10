@@ -146,7 +146,9 @@ const CurrencyBrowserInner: React.FC<CurrencyBrowserProps> = ({ id, value, onCha
         id={id}
         type="button"
         className="setting-select currency-browser-btn"
-        aria-label={`Default currency: ${activeCurrency ? `${activeCurrency.name} (${activeCurrency.code})` : selectedCode}`}
+        aria-expanded={isPopoverOpen}
+        aria-controls={popoverId}
+        aria-label={`${triggerLabel} — Default currency: ${activeCurrency ? `${activeCurrency.name} (${activeCurrency.code})` : selectedCode}`}
         {...({ popovertarget: popoverId } as React.ButtonHTMLAttributes<HTMLButtonElement>)}
       >
         {triggerLabel}
@@ -194,7 +196,7 @@ const CurrencyBrowserInner: React.FC<CurrencyBrowserProps> = ({ id, value, onCha
                     className={`symbol-list-item currency-option-row ${isSelected ? 'is-selected' : ''}`}
                     aria-pressed={isSelected}
                     title={`Set ${c.code} as default currency`}
-                    aria-label={`${c.name} (${c.code})${isSelected ? ', selected' : ''}`}
+                    aria-label={`${c.symbol} ${c.name} ${c.code}${isSelected ? ', selected' : ''}`}
                     onClick={() => selectCurrency(c.code)}
                   >
                     <span className="symbol-item-glyph">{c.symbol}</span>

@@ -48,6 +48,7 @@ export const DEFAULT_SETTINGS: CalculatorSettings = {
   fontDepth: true,
   answerColRatio: DEFAULT_ANSWER_COL_RATIO,
   showMenuBarIcon: true,
+  accessibilityMode: false,
   archiveRetentionDays: 30,
 };
 
@@ -97,6 +98,12 @@ export function markTourCompleted(): void {
   persistString(TOUR_COMPLETED_KEY, '1');
 }
 
+function readOsPrefersMoreContrast(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-contrast: more)').matches
+    : false;
+}
+
 export function loadSavedSettings(): CalculatorSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -128,6 +135,10 @@ export function loadSavedSettings(): CalculatorSettings {
           typeof parsed.showMenuBarIcon === 'boolean'
             ? parsed.showMenuBarIcon
             : DEFAULT_SETTINGS.showMenuBarIcon,
+        accessibilityMode:
+          typeof parsed.accessibilityMode === 'boolean'
+            ? parsed.accessibilityMode
+            : DEFAULT_SETTINGS.accessibilityMode,
         archiveRetentionDays: retention,
         theme:
           savedScheme === 'light' || savedScheme === 'dark' || savedScheme === 'system'
@@ -139,6 +150,10 @@ export function loadSavedSettings(): CalculatorSettings {
     }
     if (savedScheme === 'light' || savedScheme === 'dark' || savedScheme === 'system') {
       return { ...DEFAULT_SETTINGS, theme: savedScheme };
+    }
+    const hasPriorTabs = localStorage.getItem(TABS_STORAGE_KEY) !== null;
+    if (!hasPriorTabs) {
+      return { ...DEFAULT_SETTINGS, accessibilityMode: readOsPrefersMoreContrast() };
     }
   } catch {
     // Ignore storage read failure

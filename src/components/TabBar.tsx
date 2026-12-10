@@ -102,7 +102,12 @@ const TabBarInner: React.FC<TabBarProps> = ({
     }
   };
 
-  const handleTabKeyDown = (e: React.KeyboardEvent, index: number) => {
+  const handleTabKeyDown = (
+    e: React.KeyboardEvent,
+    index: number,
+    tab: CalculatorTab,
+    canCloseThisTab: boolean
+  ) => {
     if (e.key === 'ArrowRight') {
       const next = tabs[(index + 1) % tabs.length];
       if (next) {
@@ -116,6 +121,33 @@ const TabBarInner: React.FC<TabBarProps> = ({
         e.preventDefault();
         onSelectTab(prev.id);
         tabRefs.current.get(prev.id)?.focus();
+      }
+    } else if (e.key === 'Home') {
+      const first = tabs[0];
+      if (first) {
+        e.preventDefault();
+        onSelectTab(first.id);
+        tabRefs.current.get(first.id)?.focus();
+      }
+    } else if (e.key === 'End') {
+      const last = tabs[tabs.length - 1];
+      if (last) {
+        e.preventDefault();
+        onSelectTab(last.id);
+        tabRefs.current.get(last.id)?.focus();
+      }
+    } else if (e.key === 'F2') {
+      e.preventDefault();
+      setEditingTabId(tab.id);
+      setDraftTitle(tab.title);
+    } else if (e.key === 'Delete' && canCloseThisTab) {
+      e.preventDefault();
+      const survivor = tabs[index + 1] ?? tabs[index - 1];
+      onCloseTab(tab.id);
+      if (survivor) {
+        requestAnimationFrame(() => {
+          tabRefs.current.get(survivor.id)?.focus();
+        });
       }
     }
   };
@@ -283,6 +315,7 @@ const TabBarInner: React.FC<TabBarProps> = ({
             return (
               <div
                 key={tab.id}
+                role="presentation"
                 className={`tab-pill ${isSelected ? 'is-selected' : ''} ${canCloseThisTab ? 'is-closable' : ''}`}
               >
                 <button
@@ -293,6 +326,8 @@ const TabBarInner: React.FC<TabBarProps> = ({
                   type="button"
                   role="tab"
                   id={`tab-${tab.id}`}
+                  aria-controls={`tabpanel-${tab.id}`}
+                  tabIndex={isSelected ? 0 : -1}
                   className="tab-btn"
                   aria-selected={isSelected}
                   {...(isSelected
@@ -314,8 +349,8 @@ const TabBarInner: React.FC<TabBarProps> = ({
                       onCloseTab(tab.id);
                     }
                   }}
-                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  title={`${tab.title} — Double-click to rename${canCloseThisTab ? ', middle-click to archive & close' : ''}`}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx, tab, canCloseThisTab)}
+                  title={`${tab.title} — Double-click or F2 to rename${canCloseThisTab ? ', middle-click or Delete to archive & close' : ''}`}
                 >
                   <span className="tab-btn-label">{tab.title}</span>
                 </button>

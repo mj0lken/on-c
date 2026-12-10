@@ -129,6 +129,9 @@ export const HelpDialog = React.memo(forwardRef<HelpDialogHandle, HelpDialogProp
       if (!isOpen) return;
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape' && dialogRef.current?.open && !openedAsModalRef.current) {
+          if (dialogRef.current.querySelector('[popover]:popover-open')) {
+            return;
+          }
           e.preventDefault();
           dialogRef.current.close();
         }

@@ -136,6 +136,7 @@ export const UnitsMenu = React.memo(forwardRef<UnitsMenuHandle, UnitsMenuProps>(
     const [query, setQuery] = useState('');
     const [active, setActive] = useState<CategoryId | null>(null);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
+    const [copiedAnnouncement, setCopiedAnnouncement] = useState('');
     const [openCount, setOpenCount] = useState(0);
 
     useToolbarFocusFallback(chipsRef, 'button.topic-chip');
@@ -244,8 +245,12 @@ export const UnitsMenu = React.memo(forwardRef<UnitsMenuHandle, UnitsMenuProps>(
         return;
       }
       setCopiedKey(entry.key);
+      setCopiedAnnouncement(`Copied ${entry.symbol}`);
       window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1200);
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopiedKey(null);
+        setCopiedAnnouncement('');
+      }, 1200);
     };
 
     const activeMeta = CATEGORIES.find((c) => c.id === active);
@@ -443,7 +448,9 @@ export const UnitsMenu = React.memo(forwardRef<UnitsMenuHandle, UnitsMenuProps>(
                           {e.aliases && <span className="units-aliases"> · {e.aliases}</span>}
                         </span>
                         {copiedKey === e.key && (
-                          <span className="symbol-item-example unit-copied-badge">Copied</span>
+                          <span className="symbol-item-example unit-copied-badge" aria-hidden="true">
+                            Copied
+                          </span>
                         )}
                       </button>
                       <button
@@ -498,6 +505,9 @@ export const UnitsMenu = React.memo(forwardRef<UnitsMenuHandle, UnitsMenuProps>(
               })
             )}
           </ul>
+          <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {copiedAnnouncement}
+          </div>
         </aside>
       ) : null;
 
