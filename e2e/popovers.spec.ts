@@ -758,3 +758,53 @@ test('opens scrolled to bottom on long sheets and keeps multi-line hyphenated ro
 
   await longPage.close();
 });
+
+test('landing page always resets to default dark theme and only /app persists localStorage', async ({
+  browser,
+}) => {
+  const freshContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const landingPage = await freshContext.newPage();
+
+  // 1) Clean visit to `/` opens in default dark calculator theme (light page) and writes zero localStorage keys
+  await landingPage.goto('/');
+  await expect(landingPage.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'dark');
+  await expect(landingPage.locator('.landing-page')).toHaveAttribute('data-page-theme', 'light');
+  expect(await landingPage.evaluate(() => localStorage.length)).toBe(0);
+
+  // Toggling theme on `/` switches live UI without saving to localStorage; reloading resets to default dark
+  await landingPage.locator('.page-theme-toggle').click();
+  await expect(landingPage.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'light');
+  await expect(landingPage.locator('.landing-page')).toHaveAttribute('data-page-theme', 'dark');
+  expect(await landingPage.evaluate(() => localStorage.length)).toBe(0);
+
+  await landingPage.reload();
+  await expect(landingPage.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'dark');
+  await expect(landingPage.locator('.landing-page')).toHaveAttribute('data-page-theme', 'light');
+  expect(await landingPage.evaluate(() => localStorage.length)).toBe(0);
+
+  // 2) `/app` persists tabs and theme across reloads, while `/` stays isolated in default dark theme
+  await landingPage.goto('/app');
+  await expect(landingPage.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'dark');
+  await landingPage.getByRole('button', { name: 'New sheet tab' }).click();
+  await landingPage.locator('.expr-input').first().fill('# Saved App Sheet');
+  await landingPage.locator('[data-tour-target="settings-btn"]').click();
+  await landingPage.locator('[data-tour-target="settings-theme-light"]').click();
+  await landingPage.locator('[data-tour-target="settings-back"]').click();
+
+  await landingPage.reload();
+  await expect(landingPage.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'light');
+  await expect(landingPage.locator('.tab-pill', { hasText: 'Saved App Sheet' })).toBeVisible();
+
+  // Visiting `/` ignores `/app`'s saved theme & tabs and does NOT overwrite them
+  await landingPage.goto('/');
+  await expect(landingPage.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'dark');
+  await expect(landingPage.locator('.landing-page')).toHaveAttribute('data-page-theme', 'light');
+  await expect(landingPage.locator('.tab-pill', { hasText: 'Saved App Sheet' })).toHaveCount(0);
+
+  // Returning to `/app` still restores the saved session & light theme
+  await landingPage.goto('/app');
+  await expect(landingPage.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'light');
+  await expect(landingPage.locator('.tab-pill', { hasText: 'Saved App Sheet' })).toBeVisible();
+
+  await freshContext.close();
+});

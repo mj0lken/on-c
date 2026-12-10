@@ -152,6 +152,7 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
                 key={opt.value}
                 type="button"
                 role="radio"
+                data-tour-target={`settings-theme-${opt.value}`}
                 aria-checked={settings.theme === opt.value}
                 className={`seg-btn ${settings.theme === opt.value ? 'is-active' : ''}`}
                 onClick={() => onUpdateSettings({ theme: opt.value })}

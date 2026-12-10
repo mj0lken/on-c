@@ -225,6 +225,7 @@ export const SymbolToolbar = forwardRef<SymbolToolbarHandle, SymbolToolbarProps>
             <button
               type="button"
               className="icon-btn popover-close-btn"
+              data-tour-target="char-close"
               aria-label="Close symbols"
               onClick={handleCloseAndRestoreFocus}
             >

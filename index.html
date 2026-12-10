@@ -18,6 +18,10 @@
     <script>
       try {
         var isTauri = '__TAURI_INTERNALS__' in window;
+        var cleanPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+        var isAppRoute =
+          /(?:^|\/)app$/.test(cleanPath) ||
+          /[?&]mode=app(?:&|$)/.test(window.location.search || '');
         var resolved = 'light';
         if (isTauri) {
           var calcSaved = localStorage.getItem('onc-calc-color-scheme');
@@ -27,7 +31,7 @@
               : calcSaved === 'light'
                 ? 'light'
                 : 'dark';
-        } else {
+        } else if (isAppRoute) {
           var pageSaved = localStorage.getItem('onc-page-color-scheme');
           if (pageSaved === 'dark' || pageSaved === 'light') {
             resolved = pageSaved;

@@ -223,11 +223,15 @@ const CRYPTO_CODES = ['BTC', 'ETH', 'SOL'];
 export const FX_MIN_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const ONE_DAY_MS = 24 * ONE_HOUR_MS;
+let memoryFxCache: ExchangeRatesState | null = null;
 
-export function getInitialRates(): ExchangeRatesState {
+export function getInitialRates(persist = true): ExchangeRatesState {
   const base: Record<string, number> = {};
   for (const [code, info] of Object.entries(CURRENCIES)) {
     base[code] = info.fallbackPerUsd;
+  }
+  if (!persist) {
+    return memoryFxCache ?? { rates: base, updatedAt: null, nextUpdateAt: null, source: 'offline' };
   }
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(FX_STORAGE_KEY) : null;
@@ -289,7 +293,9 @@ async function fetchCryptoRates(): Promise<Record<string, number>> {
   }
 }
 
-export async function fetchLiveExchangeRates(): Promise<ExchangeRatesState | null> {
+export async function fetchLiveExchangeRates(
+  persist = true
+): Promise<ExchangeRatesState | null> {
   try {
     const [response, crypto] = await Promise.all([fetch(FIAT_URL), fetchCryptoRates()]);
     if (!response.ok) return null;
@@ -310,12 +316,21 @@ export async function fetchLiveExchangeRates(): Promise<ExchangeRatesState | nul
     const nextUpdateAt = new Date(
       data.time_next_update_unix ? data.time_next_update_unix * 1000 + ONE_HOUR_MS : now + ONE_DAY_MS
     ).toISOString();
-    try {
-      localStorage.setItem(FX_STORAGE_KEY, JSON.stringify({ rates: merged, updatedAt, nextUpdateAt }));
-    } catch {
-      // Ignore storage quota errors
+    const liveState: ExchangeRatesState = {
+      rates: merged,
+      updatedAt,
+      nextUpdateAt,
+      source: 'live',
+    };
+    memoryFxCache = liveState;
+    if (persist) {
+      try {
+        localStorage.setItem(FX_STORAGE_KEY, JSON.stringify({ rates: merged, updatedAt, nextUpdateAt }));
+      } catch {
+        // Ignore storage quota errors
+      }
     }
-    return { rates: merged, updatedAt, nextUpdateAt, source: 'live' };
+    return liveState;
   } catch {
     return null;
   }

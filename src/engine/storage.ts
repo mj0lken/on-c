@@ -298,7 +298,8 @@ function readOsPrefersDark(): boolean {
 
 export function applyPageThemeToMeta(
   theme: ThemePreference,
-  osIsDark = readOsPrefersDark()
+  osIsDark = readOsPrefersDark(),
+  persist = true
 ): void {
   const effective = resolveEffectiveScheme(theme, osIsDark);
   if (typeof document !== 'undefined') {
@@ -308,13 +309,16 @@ export function applyPageThemeToMeta(
     }
     document.documentElement.setAttribute('data-color-scheme', effective);
   }
-  persistString(PAGE_COLOR_SCHEME_KEY, theme);
+  if (persist) {
+    persistString(PAGE_COLOR_SCHEME_KEY, theme);
+  }
 }
 
 export function syncMetaColorScheme(
   theme: ThemePreference,
   isTauri = false,
-  osIsDark = readOsPrefersDark()
+  osIsDark = readOsPrefersDark(),
+  persist = true
 ): void {
   if (isTauri && typeof document !== 'undefined') {
     const effective = resolveEffectiveScheme(theme, osIsDark);
@@ -324,5 +328,7 @@ export function syncMetaColorScheme(
     }
     document.documentElement.setAttribute('data-color-scheme', effective);
   }
-  persistString(CALC_COLOR_SCHEME_KEY, theme);
+  if (persist) {
+    persistString(CALC_COLOR_SCHEME_KEY, theme);
+  }
 }

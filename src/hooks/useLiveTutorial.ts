@@ -1,9 +1,8 @@
 import { RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHandle } from '../App';
-import { hasSavedVisitorData, markTourCompleted } from '../engine/storage';
 import { SheetRow } from '../types';
 
-export type TourStepId = 'math' | 'currency' | 'char' | 'help' | 'settings';
+export type TourStepId = 'math' | 'currency' | 'char' | 'units' | 'help' | 'settings';
 
 export interface TourStepMeta {
   id: TourStepId;
@@ -43,9 +42,10 @@ function scaleTourMs(ms: number): number {
 export const TOUR_STEPS: ReadonlyArray<TourStepMeta> = [
   { id: 'math', label: 'Math & ans', shortHint: 'Headings, expressions & ans chaining' },
   { id: 'currency', label: 'Currency', shortHint: 'Live FX conversion & block sum' },
-  { id: 'char', label: '/char', shortHint: 'Click /char for searchable math symbols' },
+  { id: 'char', label: '/char', shortHint: 'Persistent left wing for searchable math symbols' },
+  { id: 'units', label: '/units', shortHint: 'Persistent right wing for direct unit insertion' },
   { id: 'help', label: '/help', shortHint: 'Click /help for searchable syntax reference' },
-  { id: 'settings', label: 'Settings', shortHint: 'Click gear icon for 180° preferences & archive' },
+  { id: 'settings', label: 'Settings', shortHint: 'Click gear icon for 180° preferences & theme switch' },
 ];
 
 interface TimelineFrame {
@@ -80,9 +80,14 @@ const CHAR_FINISHED_ROWS: SheetRow[] = [
   { id: 't-10', text: 'Ramp angle: sin 30°' },
 ];
 
-const FINAL_TOUR_ROWS: SheetRow[] = [
+const UNITS_FINISHED_ROWS: SheetRow[] = [
   ...CHAR_FINISHED_ROWS,
-  { id: 't-11', text: '' },
+  { id: 't-11', text: 'Distance: 5 km in mi' },
+];
+
+const FINAL_TOUR_ROWS: SheetRow[] = [
+  ...UNITS_FINISHED_ROWS,
+  { id: 't-12', text: '' },
 ];
 
 function appendTypingFrames(
@@ -123,6 +128,7 @@ function buildTutorialTimeline(): {
     math: 0,
     currency: 0,
     char: 0,
+    units: 0,
     help: 0,
     settings: 0,
   };
@@ -142,8 +148,10 @@ function buildTutorialTimeline(): {
     },
     run: (app) => {
       app.closeCharPickerForTour();
+      app.closeUnitsForTour();
       app.closeHelpForTour();
       app.setFlippedForTour(false);
+      app.setSettingsPatchForTour({ theme: 'dark' });
       app.setTourRows([{ id: 't-1', text: '# ' }], null);
     },
   });
@@ -221,6 +229,7 @@ function buildTutorialTimeline(): {
     },
     run: (app) => {
       app.closeCharPickerForTour();
+      app.closeUnitsForTour();
       app.closeHelpForTour();
       app.setFlippedForTour(false);
       app.setTourRows(cloneRows(MATH_FINISHED_ROWS), 't-4');
@@ -287,6 +296,7 @@ function buildTutorialTimeline(): {
     },
     run: (app) => {
       app.closeCharPickerForTour();
+      app.closeUnitsForTour();
       app.closeHelpForTour();
       app.setFlippedForTour(false);
       app.setTourRows(cloneRows(CURRENCY_FINISHED_ROWS), null);
@@ -396,9 +406,10 @@ function buildTutorialTimeline(): {
     run: () => {},
   });
 
+  // Clicking `°` inserts it into the live sheet while `/char` stays open as a persistent left wing
   frames.push({
     step: 'char',
-    delayMs: 680,
+    delayMs: 420,
     cursor: {
       visible: true,
       targetSelector: '[data-tour-row="t-10"]',
@@ -406,16 +417,178 @@ function buildTutorialTimeline(): {
       alignY: 0.55,
     },
     run: (app) => {
-      app.closeCharPickerForTour();
       app.setTourRows(cloneRows(CHAR_FINISHED_ROWS), null);
     },
   });
 
-  // --- STEP 4: /help SYNTAX REFERENCE (CURSOR CLICKS /help BUTTON) ---
+  // --- STEP 4: /units RIGHT SIDE WING (OPENS ALONGSIDE /char FOR DIRECT UNIT INSERTION) ---
+  stepStartIndex.units = frames.length;
+  rows = cloneRows(CHAR_FINISHED_ROWS);
+  rows = appendTypingFrames(frames, 'units', rows, 't-11', 'Distance: 5', '', 32, 220);
+
+  // Glide cursor to `/units` button and click -> opens persistent right wing alongside `/char`
+  frames.push({
+    step: 'units',
+    delayMs: 420,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-btn"]',
+      alignX: 0.5,
+      alignY: 0.55,
+      offsetX: 0,
+      offsetY: 0,
+    },
+    run: () => {},
+  });
+
+  frames.push({
+    step: 'units',
+    delayMs: 240,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-btn"]',
+      alignX: 0.5,
+      alignY: 0.55,
+      click: true,
+    },
+    run: () => {},
+  });
+
+  frames.push({
+    step: 'units',
+    delayMs: 400,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-chip-length"]',
+      alignX: 0.5,
+      alignY: 0.55,
+      bumpTopLayer: true,
+    },
+    run: (app) => {
+      app.openUnitsForTour();
+      app.setUnitsFilterForTour('', null);
+    },
+  });
+
+  // Click `Length` category chip
+  frames.push({
+    step: 'units',
+    delayMs: 240,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-chip-length"]',
+      alignX: 0.5,
+      alignY: 0.55,
+      click: true,
+    },
+    run: (app) => app.setUnitsFilterForTour('', 'length'),
+  });
+
+  // Click `km` to insert directly into the uncovered sheet
+  frames.push({
+    step: 'units',
+    delayMs: 360,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-item-length-km"]',
+      alignX: 0.42,
+      alignY: 0.55,
+    },
+    run: () => {},
+  });
+
+  frames.push({
+    step: 'units',
+    delayMs: 220,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-item-length-km"]',
+      alignX: 0.42,
+      alignY: 0.55,
+      click: true,
+    },
+    run: (app) => {
+      app.setTourRows(
+        [...cloneRows(CHAR_FINISHED_ROWS), { id: 't-11', text: 'Distance: 5 km' }],
+        't-11'
+      );
+    },
+  });
+
+  // Type ` in` while `/units` stays open right beside the sheet
+  rows = appendTypingFrames(
+    frames,
+    'units',
+    cloneRows(CHAR_FINISHED_ROWS),
+    't-11',
+    'Distance: 5 km in',
+    'Distance: 5 km',
+    45,
+    180
+  );
+
+  // Click `mi` to finish `Distance: 5 km in mi` -> `3.11 mi`
+  frames.push({
+    step: 'units',
+    delayMs: 340,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-item-length-mi"]',
+      alignX: 0.42,
+      alignY: 0.55,
+    },
+    run: () => {},
+  });
+
+  frames.push({
+    step: 'units',
+    delayMs: 220,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-item-length-mi"]',
+      alignX: 0.42,
+      alignY: 0.55,
+      click: true,
+    },
+    run: (app) => {
+      app.setTourRows(cloneRows(UNITS_FINISHED_ROWS), null);
+    },
+  });
+
+  // Pause briefly so the visitor sees both side wings flanking the live calculation, then close `/units`
+  frames.push({
+    step: 'units',
+    delayMs: 650,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-close"]',
+      alignX: 0.5,
+      alignY: 0.55,
+    },
+    run: () => {},
+  });
+
+  frames.push({
+    step: 'units',
+    delayMs: 220,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="units-close"]',
+      alignX: 0.5,
+      alignY: 0.55,
+      click: true,
+    },
+    run: (app) => {
+      app.closeUnitsForTour();
+      app.closeCharPickerForTour();
+    },
+  });
+
+  // --- STEP 5: /help SYNTAX REFERENCE (CURSOR CLICKS /help BUTTON) ---
   stepStartIndex.help = frames.length;
   frames.push({
     step: 'help',
-    delayMs: 560,
+    delayMs: 460,
     cursor: {
       visible: true,
       targetSelector: '[data-tour-target="help-btn"]',
@@ -426,6 +599,7 @@ function buildTutorialTimeline(): {
     },
     run: (app) => {
       app.closeCharPickerForTour();
+      app.closeUnitsForTour();
       app.closeHelpForTour();
       app.setFlippedForTour(false);
       app.setTourRows(cloneRows(FINAL_TOUR_ROWS), null);
@@ -557,6 +731,7 @@ function buildTutorialTimeline(): {
     },
     run: (app) => {
       app.closeCharPickerForTour();
+      app.closeUnitsForTour();
       app.closeHelpForTour();
       app.setFlippedForTour(false);
       app.setTourRows(cloneRows(FINAL_TOUR_ROWS), null);
@@ -579,25 +754,39 @@ function buildTutorialTimeline(): {
 
   frames.push({
     step: 'settings',
-    delayMs: 720,
+    delayMs: 680,
     cursor: {
       visible: true,
-      targetSelector: '[data-tour-target="settings-theme-group"]',
+      targetSelector: '[data-tour-target="settings-theme-light"]',
       alignX: 0.5,
-      alignY: 0.7,
+      alignY: 0.55,
     },
     run: (app) => app.setFlippedForTour(true),
   });
 
-  // Pause so visitor sees Theme, Decimals, Auto-Delete (7d/30d/90d), and Archived Sheets
+  // Click `Light` to switch theme at the end of the tutorial (flips calculator to light & page to dark)
   frames.push({
     step: 'settings',
-    delayMs: 1350,
+    delayMs: 260,
     cursor: {
       visible: true,
-      targetSelector: '[data-tour-target="settings-theme-group"]',
+      targetSelector: '[data-tour-target="settings-theme-light"]',
       alignX: 0.5,
-      alignY: 0.7,
+      alignY: 0.55,
+      click: true,
+    },
+    run: (app) => app.setSettingsPatchForTour({ theme: 'light' }),
+  });
+
+  // Pause so visitor sees the switched theme in Settings
+  frames.push({
+    step: 'settings',
+    delayMs: 920,
+    cursor: {
+      visible: true,
+      targetSelector: '[data-tour-target="settings-theme-light"]',
+      alignX: 0.5,
+      alignY: 0.55,
     },
     run: () => {},
   });
@@ -674,25 +863,25 @@ export function useLiveTutorial(
 ): LiveTutorialController {
   const { frames, stepStartIndex } = useMemo(buildTutorialTimeline, []);
 
-  const [hasVisitorDataOnMount] = useState<boolean>(() => hasSavedVisitorData());
+  const hasVisitorDataOnMount = false;
   const [prefersReducedMotion] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
       : false
   );
 
-  const shouldAutoStart = !suppressAutoStart && !hasVisitorDataOnMount && !prefersReducedMotion;
+  const shouldAutoStart = !suppressAutoStart && !prefersReducedMotion;
 
   const [activeStep, setActiveStep] = useState<TourStepId>('math');
   const [isPlaying, setIsPlaying] = useState<boolean>(shouldAutoStart);
-  const [isFinished, setIsFinished] = useState<boolean>(hasVisitorDataOnMount);
+  const [isFinished, setIsFinished] = useState<boolean>(false);
   const [runEpoch, setRunEpoch] = useState<number>(0);
   const [cursor, setCursor] = useState<TourCursorState>(INITIAL_CURSOR_STATE);
 
   const frameIdxRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
   const clickResetTimerRef = useRef<number | null>(null);
-  const useDedicatedTabRef = useRef<boolean>(hasVisitorDataOnMount);
+  const useDedicatedTabRef = useRef<boolean>(false);
   const sheetPreparedRef = useRef<boolean>(false);
 
   const clearScheduledFrame = useCallback(() => {
@@ -737,7 +926,6 @@ export function useLiveTutorial(
         setIsPlaying(false);
         setIsFinished(true);
         hideCursorAndCaret();
-        markTourCompleted();
         return;
       }
 

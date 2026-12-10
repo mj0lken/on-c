@@ -89,7 +89,22 @@ export const LandingPage: React.FC = () => {
   const calcFrameRef = useRef<HTMLDivElement>(null);
   const appRef = useRef<AppHandle>(null);
   const privacyDrawerRef = useRef<HTMLDivElement>(null);
-  const calcThemeRef = useRef<ThemePreference>(loadSavedSettings().theme);
+  const [isAppMode, setIsAppMode] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? isAppRouteLocation(window.location.pathname, window.location.search)
+      : false
+  );
+
+  const [osIsDark, setOsIsDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  );
+
+  const calcThemeRef = useRef<ThemePreference>(isAppMode ? loadSavedSettings().theme : 'dark');
+  const [pageTheme, setPageTheme] = useState<'light' | 'dark'>(() =>
+    isAppMode ? loadPageTheme() : 'light'
+  );
 
   const copyTimerRef = useRef<number | null>(null);
   const lastCopyMessageRef = useRef<string>('');
@@ -102,25 +117,12 @@ export const LandingPage: React.FC = () => {
     latest: SavedAppSize;
   } | null>(null);
 
-  const [isAppMode, setIsAppMode] = useState<boolean>(() =>
-    typeof window !== 'undefined'
-      ? isAppRouteLocation(window.location.pathname, window.location.search)
-      : false
-  );
-
-  const [pageTheme, setPageTheme] = useState<'light' | 'dark'>(loadPageTheme);
-  const [osIsDark, setOsIsDark] = useState<boolean>(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : false
-  );
-
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [copyStatusText, setCopyStatusText] = useState<string>('');
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
 
-  const [appSize, setAppSize] = useState<SavedAppSize>(
-    () => loadSavedAppSize() ?? DEFAULT_APP_SIZE
+  const [appSize, setAppSize] = useState<SavedAppSize>(() =>
+    isAppMode ? (loadSavedAppSize() ?? DEFAULT_APP_SIZE) : DEFAULT_APP_SIZE
   );
   const [isResizing, setIsResizing] = useState(false);
 
@@ -138,14 +140,20 @@ export const LandingPage: React.FC = () => {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  // Sync browser Back / Forward navigation between `/` and `/app` smoothly without remounting `<App />`
+  // Sync browser Back / Forward navigation between `/` and `/app`
   useEffect(() => {
     const onPopState = () => {
       const nextAppMode = isAppRouteLocation(window.location.pathname, window.location.search);
-      setIsAppMode(nextAppMode);
       if (nextAppMode) {
+        calcThemeRef.current = loadSavedSettings().theme;
+        setPageTheme(loadPageTheme());
+        setAppSize(loadSavedAppSize() ?? DEFAULT_APP_SIZE);
         tutorial.yieldToVisitor();
+      } else {
+        calcThemeRef.current = 'dark';
+        setPageTheme('light');
       }
+      setIsAppMode(nextAppMode);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -164,10 +172,10 @@ export const LandingPage: React.FC = () => {
     return () => mql.removeEventListener('change', onChange);
   }, []);
 
-  // Apply page theme to `<meta name="color-scheme">`, `<html data-color-scheme>`, & persist
+  // Apply page theme to `<meta name="color-scheme">`, `<html data-color-scheme>`, & persist only on `/app`
   useEffect(() => {
-    applyPageThemeToMeta(pageTheme, osIsDark);
-  }, [pageTheme, osIsDark]);
+    applyPageThemeToMeta(pageTheme, osIsDark, isAppMode);
+  }, [pageTheme, osIsDark, isAppMode]);
 
   useEffect(() => {
     return () => {
@@ -177,8 +185,9 @@ export const LandingPage: React.FC = () => {
     };
   }, []);
 
-  // Cross-tab storage sync for coupled page + calculator themes
+  // Cross-tab storage sync for coupled page + calculator themes (only active in `/app` mode)
   useEffect(() => {
+    if (!isAppMode) return;
     const onStorage = (e: StorageEvent) => {
       if (e.key === PAGE_COLOR_SCHEME_KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
         setPageTheme(e.newValue);
@@ -192,7 +201,7 @@ export const LandingPage: React.FC = () => {
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [osIsDark]);
+  }, [osIsDark, isAppMode]);
 
   // Changing theme on the page flips BOTH page and calculator themes
   const handleTogglePageTheme = useCallback(() => {
@@ -304,6 +313,9 @@ export const LandingPage: React.FC = () => {
       if (!isAppRouteLocation(window.location.pathname, window.location.search)) {
         window.history.pushState({}, '', appRouteHref);
       }
+      calcThemeRef.current = loadSavedSettings().theme;
+      setPageTheme(loadPageTheme());
+      setAppSize(loadSavedAppSize() ?? DEFAULT_APP_SIZE);
       setIsAppMode(true);
       requestAnimationFrame(() => {
         appRef.current?.focusLastRow();
@@ -321,6 +333,8 @@ export const LandingPage: React.FC = () => {
       if (isAppRouteLocation(window.location.pathname, window.location.search)) {
         window.history.pushState({}, '', homeRouteHref);
       }
+      calcThemeRef.current = 'dark';
+      setPageTheme('light');
       setIsAppMode(false);
     },
     [homeRouteHref]
@@ -530,8 +544,10 @@ export const LandingPage: React.FC = () => {
           style={calcFrameStyle}
         >
           <App
+            key={isAppMode ? 'app-session' : 'landing-demo'}
             ref={appRef}
             embeddedInSite
+            persistSession={isAppMode}
             onUserInteract={tutorial.yieldToVisitor}
             onCalcThemeChange={handleCalcThemeChange}
           />

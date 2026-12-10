@@ -36,6 +36,8 @@ import {
   ACTIVE_TAB_KEY,
   ARCHIVED_TABS_KEY,
   CALC_COLOR_SCHEME_KEY,
+  createStarterTabs,
+  DEFAULT_SETTINGS,
   loadSavedActiveTabId,
   loadSavedArchivedTabs,
   loadSavedSettings,
@@ -70,6 +72,9 @@ export interface AppHandle {
   openCharPickerForTour: () => void;
   setCharSearchForTour: (query: string) => void;
   closeCharPickerForTour: () => void;
+  openUnitsForTour: () => void;
+  setUnitsFilterForTour: (query: string, category?: string | null) => void;
+  closeUnitsForTour: () => void;
   openHelpForTour: () => void;
   setHelpFilterForTour: (query: string, categories?: HelpCategoryId[]) => void;
   closeHelpForTour: () => void;
@@ -82,6 +87,7 @@ export interface AppHandle {
 
 export interface AppProps {
   embeddedInSite?: boolean;
+  persistSession?: boolean;
   onUserInteract?: () => void;
   onCalcThemeChange?: (theme: ThemePreference) => void;
 }
@@ -96,14 +102,22 @@ const MIN_SHEET_WIDTH = 380;
 const VIEWPORT_EDGE_MARGIN = 12;
 
 export const App = forwardRef<AppHandle, AppProps>(
-  ({ embeddedInSite = false, onUserInteract, onCalcThemeChange }, ref) => {
-    const [settings, setSettings] = useState<CalculatorSettings>(loadSavedSettings);
-    const [archivedTabs, setArchivedTabs] = useState<ArchivedTab[]>(() =>
-      loadSavedArchivedTabs(settings.archiveRetentionDays)
+  ({ embeddedInSite = false, persistSession = true, onUserInteract, onCalcThemeChange }, ref) => {
+    const [settings, setSettings] = useState<CalculatorSettings>(() =>
+      persistSession ? loadSavedSettings() : { ...DEFAULT_SETTINGS }
     );
-    const [tabs, setTabs] = useState<CalculatorTab[]>(() => loadSavedTabs(archivedTabs));
-    const [activeTabId, setActiveTabId] = useState<string>(() => loadSavedActiveTabId(tabs));
-    const [fxState, setFxState] = useState<ExchangeRatesState>(getInitialRates);
+    const [archivedTabs, setArchivedTabs] = useState<ArchivedTab[]>(() =>
+      persistSession ? loadSavedArchivedTabs(settings.archiveRetentionDays) : []
+    );
+    const [tabs, setTabs] = useState<CalculatorTab[]>(() =>
+      persistSession ? loadSavedTabs(archivedTabs) : createStarterTabs()
+    );
+    const [activeTabId, setActiveTabId] = useState<string>(() =>
+      persistSession ? loadSavedActiveTabId(tabs) : (tabs[0]?.id ?? 'tab-welcome')
+    );
+    const [fxState, setFxState] = useState<ExchangeRatesState>(() =>
+      getInitialRates(persistSession)
+    );
     const [isRefreshingFx, setIsRefreshingFx] = useState(false);
 
     const [isFlipped, setIsFlipped] = useState(false);
@@ -186,10 +200,11 @@ export const App = forwardRef<AppHandle, AppProps>(
     });
 
     useEffect(() => {
-      syncMetaColorScheme(settings.theme, isTauri, osIsDark);
-    }, [settings.theme, isTauri, osIsDark]);
+      syncMetaColorScheme(settings.theme, isTauri, osIsDark, persistSession);
+    }, [settings.theme, isTauri, osIsDark, persistSession]);
 
     useEffect(() => {
+      if (!persistSession) return;
       const onStorage = (e: StorageEvent) => {
         if (e.key === CALC_COLOR_SCHEME_KEY && e.newValue) {
           const val = e.newValue as ThemePreference;
@@ -200,19 +215,22 @@ export const App = forwardRef<AppHandle, AppProps>(
       };
       window.addEventListener('storage', onStorage);
       return () => window.removeEventListener('storage', onStorage);
-    }, []);
+    }, [persistSession]);
 
     useEffect(() => {
+      if (!persistSession) return;
       persistJson(TABS_STORAGE_KEY, tabs);
-    }, [tabs]);
+    }, [tabs, persistSession]);
 
     useEffect(() => {
+      if (!persistSession) return;
       persistString(ACTIVE_TAB_KEY, activeTabId);
-    }, [activeTabId]);
+    }, [activeTabId, persistSession]);
 
     useEffect(() => {
+      if (!persistSession) return;
       persistJson(SETTINGS_STORAGE_KEY, settings);
-    }, [settings]);
+    }, [settings, persistSession]);
 
     useEffect(() => {
       if (!isTauri) return;
@@ -414,8 +432,9 @@ export const App = forwardRef<AppHandle, AppProps>(
     );
 
     useEffect(() => {
+      if (!persistSession) return;
       persistJson(ARCHIVED_TABS_KEY, archivedTabs);
-    }, [archivedTabs]);
+    }, [archivedTabs, persistSession]);
 
     useEffect(() => {
       const prune = () =>
@@ -441,7 +460,7 @@ export const App = forwardRef<AppHandle, AppProps>(
         }
         if (!notifyUser && !isAutoSyncDue(current)) return;
         setIsRefreshingFx(true);
-        const updated = await fetchLiveExchangeRates();
+        const updated = await fetchLiveExchangeRates(persistSession);
         setIsRefreshingFx(false);
         if (updated) {
           setFxState(updated);
@@ -450,7 +469,7 @@ export const App = forwardRef<AppHandle, AppProps>(
           showToast('Offline — using cached FX rates');
         }
       },
-      [showToast]
+      [showToast, persistSession]
     );
 
     // Auto-sync on load, then check hourly (cheap local check; only fetches when due).
@@ -870,6 +889,15 @@ export const App = forwardRef<AppHandle, AppProps>(
         closeCharPickerForTour: () => {
           symbolToolbarRef.current?.closePicker();
         },
+        openUnitsForTour: () => {
+          unitsMenuRef.current?.open({ focusSearch: false });
+        },
+        setUnitsFilterForTour: (query: string, category?: string | null) => {
+          unitsMenuRef.current?.setDemoFilter(query, category);
+        },
+        closeUnitsForTour: () => {
+          unitsMenuRef.current?.close();
+        },
         openHelpForTour: () => {
           setIsTourHelpMode(true);
           setIsHelpOpen(true);
@@ -887,6 +915,9 @@ export const App = forwardRef<AppHandle, AppProps>(
         },
         setSettingsPatchForTour: (patch: Partial<CalculatorSettings>) => {
           setSettings((prev) => ({ ...prev, ...patch }));
+          if (patch.theme !== undefined) {
+            onCalcThemeChange?.(patch.theme);
+          }
         },
         setThemeFromSite: (theme: ThemePreference) => {
           setSettings((prev) => ({ ...prev, theme }));
@@ -922,7 +953,7 @@ export const App = forwardRef<AppHandle, AppProps>(
 
         if (mod && e.key.toLowerCase() === 't') {
           e.preventDefault();
-          markVisitorEdited();
+          if (persistSession) markVisitorEdited();
           onUserInteract?.();
           handleAddTab();
           return;
@@ -936,7 +967,7 @@ export const App = forwardRef<AppHandle, AppProps>(
           !isHelpOpen
         ) {
           e.preventDefault();
-          markVisitorEdited();
+          if (persistSession) markVisitorEdited();
           onUserInteract?.();
           handleCloseTab(activeTabId);
           return;
@@ -993,12 +1024,12 @@ export const App = forwardRef<AppHandle, AppProps>(
     const handleStageTrustedInteract = useCallback(
       (e: React.SyntheticEvent) => {
         if (e.nativeEvent.isTrusted) {
-          markVisitorEdited();
+          if (persistSession) markVisitorEdited();
           setTourTypingRowId(null);
           onUserInteract?.();
         }
       },
-      [onUserInteract]
+      [onUserInteract, persistSession]
     );
 
     const handleUpdateSettings = useCallback(

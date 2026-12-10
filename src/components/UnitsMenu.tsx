@@ -65,7 +65,8 @@ const buildEntries = (): UnitEntry[] => [
 
 /** `/units` reference: searchable, category-filtered list of convertible units; click inserts at cursor, copy icon copies. */
 export interface UnitsMenuHandle {
-  open: () => void;
+  open: (options?: { focusSearch?: boolean }) => void;
+  setDemoFilter: (query: string, category?: string | null) => void;
   close: () => void;
 }
 
@@ -87,6 +88,7 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
     const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
     const copiedTimerRef = useRef<number | undefined>(undefined);
     const wasOpenRef = useRef(false);
+    const skipNextAutoFocusRef = useRef(false);
 
     const [query, setQuery] = useState('');
     const [active, setActive] = useState<CategoryId | null>(null);
@@ -111,13 +113,22 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
     useImperativeHandle(
       ref,
       () => ({
-        open: () => {
+        open: (options?: { focusSearch?: boolean }) => {
+          const shouldFocus = options?.focusSearch !== false;
           if (!isOpen) {
+            skipNextAutoFocusRef.current = !shouldFocus;
             setQuery('');
+            setActive(null);
             setOpenCount((n) => n + 1);
             onOpenChange(true);
-          } else {
+          } else if (shouldFocus) {
             focusSearchInput();
+          }
+        },
+        setDemoFilter: (nextQuery: string, nextCategory?: string | null) => {
+          setQuery(nextQuery);
+          if (nextCategory !== undefined) {
+            setActive((nextCategory as CategoryId | null) ?? null);
           }
         },
         close: () => {
@@ -146,9 +157,11 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
 
     useEffect(() => {
       if (isOpen && !wasOpenRef.current) {
+        const shouldFocus = !skipNextAutoFocusRef.current;
+        skipNextAutoFocusRef.current = false;
         setQuery('');
         setOpenCount((n) => n + 1);
-        if (portalTarget) {
+        if (portalTarget && shouldFocus) {
           focusSearchInput();
         }
       }
@@ -224,6 +237,7 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
                 spellCheck={false}
                 autoComplete="off"
                 className="symbol-search-input"
+                data-tour-target="units-search"
                 placeholder="Search units (km, cup, GB, °F)…"
                 aria-label="Search units"
                 value={query}
@@ -263,6 +277,7 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
             <button
               type="button"
               className="icon-btn popover-close-btn"
+              data-tour-target="units-close"
               aria-label="Close units"
               onClick={handleCloseAndRestoreFocus}
             >
@@ -300,6 +315,7 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
                 key={c.id}
                 type="button"
                 className={`topic-chip units-chip tok-unit-${c.id}`}
+                data-tour-target={`units-chip-${c.id}`}
                 aria-pressed={active === c.id}
                 title={`e.g. ${c.example}`}
                 onClick={(e) => {
@@ -343,6 +359,7 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
                         }}
                         type="button"
                         className="symbol-list-item unit-insert-btn"
+                        data-tour-target={`units-item-${e.key}`}
                         title={`Insert ${e.symbol}`}
                         onMouseDown={(ev) => ev.preventDefault()}
                         onClick={(ev) => {
@@ -436,6 +453,7 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
         <button
           type="button"
           className="sym-btn sym-more-btn"
+          data-tour-target="units-btn"
           title="Units you can convert between (/units)"
           aria-label="/units — Browse convertible units"
           aria-expanded={isOpen}
