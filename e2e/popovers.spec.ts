@@ -771,6 +771,16 @@ test('landing page always resets to default dark theme and only /app persists lo
   await expect(landingPage.locator('.landing-page')).toHaveAttribute('data-page-theme', 'light');
   expect(await landingPage.evaluate(() => localStorage.length)).toBe(0);
 
+  // Under-calculator controls: quiet icon + hover tooltip while playing, inline label when paused, and "Use in app mode" link
+  await expect(landingPage.getByRole('link', { name: 'Use in app mode' })).toBeVisible();
+  const pauseBtn = landingPage.getByRole('button', { name: 'Pause tutorial' });
+  await expect(pauseBtn).toHaveClass(/is-icon-only/);
+  await expect(pauseBtn.locator('.calc-under-tooltip')).toHaveText('Pause tutorial');
+  await pauseBtn.click();
+  await expect(landingPage.getByRole('button', { name: 'Play tutorial' }).locator('.calc-under-label')).toHaveText(
+    'Play tutorial'
+  );
+
   // Toggling theme on `/` switches live UI without saving to localStorage; reloading resets to default dark
   await landingPage.locator('.page-theme-toggle').click();
   await expect(landingPage.locator('.app-stage')).toHaveAttribute('data-calc-resolved', 'light');

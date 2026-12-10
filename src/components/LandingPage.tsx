@@ -585,37 +585,47 @@ export const LandingPage: React.FC = () => {
           <div className="calc-under-controls" role="group" aria-label="Calculator controls">
             <button
               type="button"
-              className="calc-under-icon-btn"
+              className={`calc-under-icon-btn${tutorial.isPlaying ? ' is-icon-only' : ''}`}
               onClick={handleTourPrimaryControl}
               aria-label={tourActionLabel}
-              title={tourActionLabel}
             >
               {tutorial.isPlaying ? (
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <rect x="3.5" y="3" width="3" height="10" rx="0.9" />
-                  <rect x="9.5" y="3" width="3" height="10" rx="0.9" />
-                </svg>
+                <>
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <rect x="3.5" y="3" width="3" height="10" rx="0.9" />
+                    <rect x="9.5" y="3" width="3" height="10" rx="0.9" />
+                  </svg>
+                  <span className="calc-under-tooltip" aria-hidden="true">
+                    Pause tutorial
+                  </span>
+                </>
               ) : tutorial.isFinished ? (
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M2.8 8a5.2 5.2 0 1 0 1.4-3.6L2.6 6"
-                    stroke="currentColor"
-                    strokeWidth="1.55"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M2.5 2.8V6h3.2"
-                    stroke="currentColor"
-                    strokeWidth="1.55"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                <>
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M2.8 8a5.2 5.2 0 1 0 1.4-3.6L2.6 6"
+                      stroke="currentColor"
+                      strokeWidth="1.55"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M2.5 2.8V6h3.2"
+                      stroke="currentColor"
+                      strokeWidth="1.55"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span className="calc-under-label">{tourActionLabel}</span>
+                </>
               ) : (
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M4.6 3.1a.8.8 0 0 1 1.2-.7l7.1 4.9a.8.8 0 0 1 0 1.4l-7.1 4.9a.8.8 0 0 1-1.2-.7V3.1Z" />
-                </svg>
+                <>
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M4.6 3.1a.8.8 0 0 1 1.2-.7l7.1 4.9a.8.8 0 0 1 0 1.4l-7.1 4.9a.8.8 0 0 1-1.2-.7V3.1Z" />
+                  </svg>
+                  <span className="calc-under-label">{tourActionLabel}</span>
+                </>
               )}
             </button>
 
@@ -623,9 +633,8 @@ export const LandingPage: React.FC = () => {
               href={appRouteHref}
               className="calc-under-icon-btn"
               onClick={handleEnterAppMode}
-              aria-label="Expand calculator to app mode"
-              title="Expand (/app)"
             >
+              <span className="calc-under-label">Use in app mode</span>
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path
                   d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5 9.3 6.7M2.5 13.5l4.2-4.2"

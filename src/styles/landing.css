@@ -442,32 +442,53 @@
   color: var(--site-brand-red);
 }
 
-/* Minimal Icon-Only Controls Directly Below Calculator (Play/Pause/Loop left, Expand right) */
+/* Adaptive Controls Directly Below Calculator (Pause tooltip / Replay label left, Use in app mode right) */
 .calc-under-controls {
   width: min(calc(100% - 32px), 500px);
   margin-block-start: 8px;
   display: flex;
   align-items: safe center;
   justify-content: space-between;
+  gap: 12px;
 }
 
 .calc-under-icon-btn {
+  position: relative;
   min-inline-size: 28px;
   min-block-size: 28px;
-  padding: 0;
+  padding: 4px 8px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--site-ink-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.2;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
   text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   cursor: pointer;
   transition:
     color 0.14s ease,
     background-color 0.14s ease,
     border-color 0.14s ease;
+}
+
+.calc-under-icon-btn.is-icon-only {
+  padding: 0;
+}
+
+.calc-under-icon-btn:focus-visible {
+  color: var(--site-ink);
+  background: var(--site-subtle);
+  border-color: var(--site-border);
+  outline: 1.5px solid var(--site-ink-secondary);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) {
@@ -476,6 +497,32 @@
     background: var(--site-subtle);
     border-color: var(--site-border);
   }
+}
+
+.calc-under-tooltip {
+  position: absolute;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-start: 0;
+  z-index: 20;
+  padding: 3.5px 8px;
+  border-radius: 6px;
+  background: var(--site-cta-bg);
+  color: var(--site-cta-fg);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.calc-under-icon-btn:is(:hover, :focus-visible) .calc-under-tooltip {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 /* Stacked "Download for macOS" + Homebrew Command Below Calculator */
