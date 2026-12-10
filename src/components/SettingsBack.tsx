@@ -11,7 +11,7 @@ import {
 import { ExchangeRatesState } from '../engine/currencies';
 import { CurrencyBrowser } from './CurrencyBrowser';
 import { getArchiveStatusInfo } from '../engine/archive';
-import { UpdateCheckResult } from '../hooks/useAppUpdater';
+import { formatCheckedAgo, UpdateCheckResult } from '../hooks/useAppUpdater';
 
 interface SettingsBackProps {
   settings: CalculatorSettings;
@@ -24,10 +24,12 @@ interface SettingsBackProps {
   isCheckingUpdate?: boolean;
   isInstallingUpdate?: boolean;
   lastCheckResult?: UpdateCheckResult;
+  lastCheckedAt?: number | null;
   canCheckForUpdates?: boolean;
   toastMessage?: string | null;
   onCheckForUpdates?: () => void;
   onInstallUpdate?: () => void;
+  onOpenReleasePage?: () => void;
   onUpdateSettings: (patch: Partial<CalculatorSettings>) => void;
   onRefreshRates: () => void;
   onRestoreArchivedTab: (archiveId: string) => void;
@@ -53,10 +55,12 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
   isCheckingUpdate = false,
   isInstallingUpdate = false,
   lastCheckResult = 'idle',
+  lastCheckedAt = null,
   canCheckForUpdates = false,
   toastMessage = null,
   onCheckForUpdates,
   onInstallUpdate,
+  onOpenReleasePage,
   onUpdateSettings,
   onRefreshRates,
   onRestoreArchivedTab,
@@ -68,6 +72,7 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
       : false
   );
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   useEffect(() => {
     const mql = window.matchMedia('(prefers-color-scheme: dark)');
@@ -75,6 +80,15 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
     mql.addEventListener('change', handler);
     return () => mql.removeEventListener('change', handler);
   }, []);
+
+  useEffect(() => {
+    if (!lastCheckedAt) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, [lastCheckedAt]);
+
+  const checkedAgoText = formatCheckedAgo(lastCheckedAt, nowTick);
 
   const precisionChoices = [0, 2, 4, 6, 8];
   const retentionChoices: Array<{ value: ArchiveRetentionDays; label: string }> = [
@@ -373,46 +387,67 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
         <section className="setting-row">
           <div className="setting-info">
             <span className="setting-label">Version</span>
-            <span className="setting-desc">
-              {updateAvailableVersion
-                ? `v${updateAvailableVersion} update available`
-                : isCheckingUpdate
-                  ? 'Checking for updates…'
-                  : lastCheckResult === 'up-to-date'
-                    ? 'Up to date · Checked just now'
-                    : lastCheckResult === 'error'
-                      ? 'Could not reach update server'
-                      : isTauri
-                        ? 'Up to date'
-                        : 'Web app'}
+            <span className="setting-desc version-setting-desc">
+              {isInstallingUpdate && updateAvailableVersion ? (
+                `Installing v${updateAvailableVersion}…`
+              ) : updateAvailableVersion ? (
+                <>
+                  <span className="version-update-avail">v{updateAvailableVersion} available</span>
+                  <span> · on v{appVersion} · </span>
+                  <button
+                    type="button"
+                    className="version-release-link"
+                    onClick={onOpenReleasePage}
+                  >
+                    View release ↗
+                  </button>
+                </>
+              ) : isCheckingUpdate ? (
+                'Checking for updates…'
+              ) : lastCheckResult === 'error' ? (
+                `Couldn’t reach server${checkedAgoText ? ` · checked ${checkedAgoText}` : ''}`
+              ) : isTauri || canCheckForUpdates ? (
+                `Latest version${checkedAgoText ? ` · checked ${checkedAgoText}` : ''}`
+              ) : (
+                'Web app'
+              )}
             </span>
           </div>
           <div className="setting-inline-controls">
             {updateAvailableVersion && onInstallUpdate ? (
-              <>
-                <span className="version-badge">v{appVersion}</span>
-                <button
-                  type="button"
-                  className="secondary-btn version-update-btn"
-                  onClick={onInstallUpdate}
-                  disabled={isInstallingUpdate}
-                >
-                  {isInstallingUpdate ? 'Updating…' : 'Update'}
-                </button>
-              </>
+              <button
+                type="button"
+                className="secondary-btn version-update-btn"
+                onClick={onInstallUpdate}
+                disabled={isInstallingUpdate}
+              >
+                {!isInstallingUpdate && (
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+                <span>{isInstallingUpdate ? 'Updating…' : 'Update'}</span>
+              </button>
             ) : canCheckForUpdates && onCheckForUpdates ? (
-              <div className={`version-hover-slot ${isCheckingUpdate ? 'is-checking' : ''}`}>
-                <button
-                  type="button"
-                  className="secondary-btn version-check-btn"
-                  onClick={onCheckForUpdates}
-                  disabled={isCheckingUpdate}
-                  aria-label="Check for updates"
-                >
-                  {isCheckingUpdate ? 'Checking…' : 'Check'}
-                </button>
-                <span className="version-badge">v{appVersion}</span>
-              </div>
+              <button
+                type="button"
+                className={`version-pill-btn ${isCheckingUpdate ? 'is-checking' : ''}`}
+                onClick={onCheckForUpdates}
+                disabled={isCheckingUpdate}
+                title="Check for updates"
+                aria-label={isCheckingUpdate ? 'Checking for updates' : `v${appVersion} — Check for update`}
+              >
+                <span className="version-pill-ver">v{appVersion}</span>
+                <span className="version-pill-action">
+                  {isCheckingUpdate ? 'Checking…' : 'Check for update'}
+                </span>
+              </button>
             ) : (
               <span className="version-badge">v{appVersion}</span>
             )}

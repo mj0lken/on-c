@@ -66,7 +66,44 @@ fn save_export_file(filename: String, content: String) -> Result<String, String>
     Ok(format!("~/Downloads/{final_name}"))
 }
 
+const RELEASES_BASE_URL: &str = "https://github.com/mj0lken/on-c/releases";
 const RELEASES_LATEST_URL: &str = "https://github.com/mj0lken/on-c/releases/latest";
+
+fn build_release_page_url(version: Option<&str>) -> String {
+    let Some(raw) = version else {
+        return RELEASES_LATEST_URL.to_string();
+    };
+    let cleaned = raw.trim().trim_start_matches(['v', 'V']);
+    let valid_semver = !cleaned.is_empty()
+        && cleaned.len() <= 32
+        && !cleaned.contains("..")
+        && cleaned
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && cleaned
+            .split('-')
+            .next()
+            .map(|core| {
+                let mut parts = core.split('.');
+                matches!(
+                    (parts.next(), parts.next(), parts.next(), parts.next()),
+                    (Some(a), Some(b), Some(c), None)
+                        if !a.is_empty()
+                            && !b.is_empty()
+                            && !c.is_empty()
+                            && a.bytes().all(|x| x.is_ascii_digit())
+                            && b.bytes().all(|x| x.is_ascii_digit())
+                            && c.bytes().all(|x| x.is_ascii_digit())
+                )
+            })
+            .unwrap_or(false);
+
+    if valid_semver {
+        format!("{RELEASES_BASE_URL}/tag/v{cleaned}")
+    } else {
+        RELEASES_LATEST_URL.to_string()
+    }
+}
 const TRAY_ID: &str = "main-tray";
 const MENU_BAR_PREF_FILE: &str = "menu-bar-icon.txt";
 const TRAY_ICON_WIDTH: u32 = 124;
@@ -168,11 +205,12 @@ fn set_menu_bar_icon_visible(
 }
 
 #[tauri::command]
-fn open_release_page() -> Result<(), String> {
+fn open_release_page(version: Option<String>) -> Result<(), String> {
+    let url = build_release_page_url(version.as_deref());
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("/usr/bin/open")
-            .arg(RELEASES_LATEST_URL)
+            .arg(&url)
             .status()
             .map_err(|e| format!("Failed to open browser: {e}"))
             .and_then(|status| {
@@ -185,6 +223,7 @@ fn open_release_page() -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = url;
         Err("Unsupported platform".to_string())
     }
 }
@@ -239,7 +278,7 @@ pub fn run() {
 mod tests {
     use super::{
         RELEASES_LATEST_URL, TRAY_ICON_ALPHA, TRAY_ICON_HEIGHT, TRAY_ICON_WIDTH,
-        build_tray_icon_image, parse_menu_bar_pref, sanitize_export_parts,
+        build_release_page_url, build_tray_icon_image, parse_menu_bar_pref, sanitize_export_parts,
     };
 
     #[test]
@@ -264,6 +303,18 @@ mod tests {
     #[test]
     fn release_fallback_url_uses_https_github_releases() {
         assert!(RELEASES_LATEST_URL.starts_with("https://github.com/mj0lken/on-c/releases/"));
+        assert_eq!(build_release_page_url(None), RELEASES_LATEST_URL);
+        assert_eq!(
+            build_release_page_url(Some("1.3.2")),
+            "https://github.com/mj0lken/on-c/releases/tag/v1.3.2"
+        );
+        assert_eq!(
+            build_release_page_url(Some("v1.3.2-rc.1")),
+            "https://github.com/mj0lken/on-c/releases/tag/v1.3.2-rc.1"
+        );
+        assert_eq!(build_release_page_url(Some("../evil")), RELEASES_LATEST_URL);
+        assert_eq!(build_release_page_url(Some("1.3.2?x=1")), RELEASES_LATEST_URL);
+        assert_eq!(build_release_page_url(Some("")), RELEASES_LATEST_URL);
     }
 
     #[test]

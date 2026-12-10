@@ -2,17 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Update } from '@tauri-apps/plugin-updater';
 
 const INITIAL_CHECK_DELAY_MS = 1_600;
-const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1_000;
+export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000;
 const DUE_POLL_INTERVAL_MS = 30 * 60 * 1_000;
 const CHECK_TIMEOUT_MS = 15_000;
 const INSTALL_TIMEOUT_MS = 120_000;
 const MIN_MANUAL_CHECK_MS = 400;
 const CHECK_RESULT_DISPLAY_MS = 6_000;
+const LAST_CHECK_STORAGE_KEY = 'onc-last-update-check-v1';
+const RELEASES_BASE_URL = 'https://github.com/mj0lken/on-c/releases';
 
 export type UpdateCheckResult = 'idle' | 'up-to-date' | 'error';
 
 export interface UseAppUpdaterOptions {
   isTauri: boolean;
+  isSettingsOpen?: boolean;
   onNotify: (message: string) => void;
 }
 
@@ -22,9 +25,11 @@ export interface AppUpdaterState {
   isChecking: boolean;
   isInstalling: boolean;
   lastCheckResult: UpdateCheckResult;
+  lastCheckedAt: number | null;
   canCheckForUpdates: boolean;
   checkForUpdates: () => Promise<void>;
   installUpdate: () => Promise<void>;
+  openReleasePage: (version?: string | null) => Promise<void>;
 }
 
 export function resolveInitialAppVersion(): string {
@@ -39,7 +44,51 @@ export function normalizeMockUpdateVersion(raw: string | null): string | null {
   return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(trimmed) ? trimmed : null;
 }
 
-export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppUpdaterState {
+export function buildReleasePageUrl(version?: string | null): string {
+  const cleaned = normalizeMockUpdateVersion(version ?? null);
+  return cleaned ? `${RELEASES_BASE_URL}/tag/v${cleaned}` : `${RELEASES_BASE_URL}/latest`;
+}
+
+export function formatCheckedAgo(checkedAt: number | null, now = Date.now()): string | null {
+  if (checkedAt === null || !Number.isFinite(checkedAt) || checkedAt <= 0) return null;
+  const diffMs = Math.max(0, now - checkedAt);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return 'yesterday';
+  return `${days}d ago`;
+}
+
+function loadPersistedLastCheckedAt(): number | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(LAST_CHECK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistLastCheckedAt(ts: number): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LAST_CHECK_STORAGE_KEY, String(ts));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function useAppUpdater({
+  isTauri,
+  isSettingsOpen = false,
+  onNotify,
+}: UseAppUpdaterOptions): AppUpdaterState {
   const [currentVersion, setCurrentVersion] = useState<string>(resolveInitialAppVersion);
   const [availableVersion, setAvailableVersion] = useState<string | null>(() => {
     if (!isTauri && import.meta.env.DEV && typeof window !== 'undefined') {
@@ -52,13 +101,18 @@ export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppU
   const [isChecking, setIsChecking] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
   const [lastCheckResult, setLastCheckResult] = useState<UpdateCheckResult>('idle');
+  const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(loadPersistedLastCheckedAt);
 
   const updateRef = useRef<Update | null>(null);
   const isCheckingRef = useRef(false);
   const isInstallingRef = useRef(false);
   const mountedRef = useRef(true);
   const checkResultTimerRef = useRef<number | null>(null);
-  const lastCheckAtRef = useRef<number>(0);
+  const lastCheckAtRef = useRef<number>(lastCheckedAt ?? 0);
+  const currentVersionRef = useRef<string>(currentVersion);
+  const wasSettingsOpenRef = useRef<boolean>(false);
+
+  currentVersionRef.current = currentVersion;
 
   const canCheckForUpdates = isTauri || Boolean(import.meta.env.DEV);
 
@@ -77,15 +131,36 @@ export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppU
     }
   }, []);
 
+  const openReleasePage = useCallback(
+    async (version?: string | null) => {
+      const cleaned = normalizeMockUpdateVersion(version ?? null);
+      if (isTauri) {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('open_release_page', { version: cleaned });
+          return;
+        } catch {
+          // Fall through to browser open if invoke fails outside Tauri
+        }
+      }
+      if (typeof window !== 'undefined') {
+        window.open(buildReleasePageUrl(cleaned), '_blank', 'noopener,noreferrer');
+      }
+    },
+    [isTauri]
+  );
+
   const runUpdateCheck = useCallback(
-    async (manual: boolean) => {
+    async (manual: boolean, showIndicator = manual) => {
       if (isCheckingRef.current || isInstallingRef.current) return;
       if (!isTauri && !(manual && import.meta.env.DEV)) return;
 
       isCheckingRef.current = true;
-      if (manual) {
+      if (showIndicator) {
         setIsChecking(true);
-        setTransientCheckResult('idle');
+        if (manual) {
+          setTransientCheckResult('idle');
+        }
       }
 
       const startedAt = Date.now();
@@ -103,31 +178,39 @@ export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppU
         if (!isTauri && import.meta.env.DEV) {
           await waitMinManualFloor();
           if (!mountedRef.current) return;
+          const nowTs = Date.now();
+          lastCheckAtRef.current = nowTs;
+          setLastCheckedAt(nowTs);
+          persistLastCheckedAt(nowTs);
           const mockNext =
             typeof window !== 'undefined'
               ? normalizeMockUpdateVersion(
                   new URLSearchParams(window.location.search).get('mockCheckUpdate')
                 )
               : null;
-          if (mockNext && mockNext !== currentVersion) {
+          if (mockNext && mockNext !== currentVersionRef.current) {
             setAvailableVersion(mockNext);
             onNotify(`Update v${mockNext} available`);
           } else {
             setTransientCheckResult('up-to-date');
-            onNotify(`on/c v${currentVersion} is up to date`);
+            onNotify(`on/c v${currentVersionRef.current} is up to date`);
           }
           return;
         }
 
         const { check } = await import('@tauri-apps/plugin-updater');
         const update = await check({ timeout: CHECK_TIMEOUT_MS });
-        lastCheckAtRef.current = Date.now();
+        const checkedAt = Date.now();
+        lastCheckAtRef.current = checkedAt;
+        persistLastCheckedAt(checkedAt);
         await waitMinManualFloor();
 
         if (!mountedRef.current) {
           if (update) await update.close().catch(() => {});
           return;
         }
+
+        setLastCheckedAt(checkedAt);
 
         if (update) {
           const previous = updateRef.current;
@@ -139,29 +222,43 @@ export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppU
           if (manual) {
             onNotify(`Update v${update.version} available`);
           }
-        } else if (manual) {
-          setTransientCheckResult('up-to-date');
-          onNotify(`on/c v${currentVersion} is up to date`);
+        } else {
+          setAvailableVersion(null);
+          if (manual) {
+            setTransientCheckResult('up-to-date');
+            onNotify(`on/c v${currentVersionRef.current} is up to date`);
+          }
         }
       } catch {
         await waitMinManualFloor();
-        if (manual && mountedRef.current) {
+        if (mountedRef.current && (manual || showIndicator)) {
           setTransientCheckResult('error');
-          onNotify('Could not check for updates');
+          if (manual) {
+            onNotify('Could not check for updates');
+          }
         }
       } finally {
         isCheckingRef.current = false;
-        if (manual && mountedRef.current) {
+        if (showIndicator && mountedRef.current) {
           setIsChecking(false);
         }
       }
     },
-    [currentVersion, isTauri, onNotify, setTransientCheckResult]
+    [isTauri, onNotify, setTransientCheckResult]
   );
 
   const checkForUpdates = useCallback(async () => {
-    await runUpdateCheck(true);
+    await runUpdateCheck(true, true);
   }, [runUpdateCheck]);
+
+  // Check every time Settings is opened (on Tauri desktop)
+  useEffect(() => {
+    const justOpened = isSettingsOpen && !wasSettingsOpenRef.current;
+    wasSettingsOpenRef.current = isSettingsOpen;
+    if (justOpened && isTauri) {
+      void runUpdateCheck(false, true);
+    }
+  }, [isSettingsOpen, isTauri, runUpdateCheck]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -186,13 +283,13 @@ export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppU
       });
 
     const initialTimer = window.setTimeout(() => {
-      void runUpdateCheck(false);
+      void runUpdateCheck(false, false);
     }, INITIAL_CHECK_DELAY_MS);
 
     // A failed check never stamps lastCheckAtRef, so it stays due and the next trigger retries.
     const checkIfDue = () => {
-      if (Date.now() - lastCheckAtRef.current >= CHECK_INTERVAL_MS) {
-        void runUpdateCheck(false);
+      if (Date.now() - lastCheckAtRef.current >= UPDATE_CHECK_INTERVAL_MS) {
+        void runUpdateCheck(false, false);
       }
     };
     const intervalTimer = window.setInterval(checkIfDue, DUE_POLL_INTERVAL_MS);
@@ -277,14 +374,9 @@ export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppU
         setIsInstalling(false);
       }
       onNotify('Auto-update unavailable here — opening release page');
-      try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('open_release_page');
-      } catch {
-        // Ignore if running outside Tauri
-      }
+      await openReleasePage(availableVersion);
     }
-  }, [availableVersion, isTauri, onNotify, setTransientCheckResult]);
+  }, [availableVersion, isTauri, onNotify, openReleasePage, setTransientCheckResult]);
 
   return {
     currentVersion,
@@ -292,8 +384,10 @@ export function useAppUpdater({ isTauri, onNotify }: UseAppUpdaterOptions): AppU
     isChecking,
     isInstalling,
     lastCheckResult,
+    lastCheckedAt,
     canCheckForUpdates,
     checkForUpdates,
     installUpdate,
+    openReleasePage,
   };
 }

@@ -10,7 +10,7 @@ interface TabBarProps {
   isTauri?: boolean;
   updateAvailableVersion?: string | null;
   isInstallingUpdate?: boolean;
-  onInstallUpdate?: () => void;
+  onReviewUpdate?: () => void;
   onSelectTab: (tabId: string) => void;
   onAddTab: () => void;
   onCloseTab: (tabId: string) => void;
@@ -26,7 +26,7 @@ export const TabBar: React.FC<TabBarProps> = ({
   isTauri = false,
   updateAvailableVersion = null,
   isInstallingUpdate = false,
-  onInstallUpdate,
+  onReviewUpdate,
   onSelectTab,
   onAddTab,
   onCloseTab,
@@ -158,7 +158,7 @@ export const TabBar: React.FC<TabBarProps> = ({
 
         <div className="titlebar-right">
           {updateAvailableVersion &&
-            onInstallUpdate &&
+            onReviewUpdate &&
             (isInstallingUpdate ? (
               <span
                 className="update-spinner-slot"
@@ -174,8 +174,8 @@ export const TabBar: React.FC<TabBarProps> = ({
                 <button
                   type="button"
                   className="icon-btn update-alert-btn"
-                  onClick={onInstallUpdate}
-                  aria-label="Update to latest version"
+                  onClick={onReviewUpdate}
+                  aria-label={`Update v${updateAvailableVersion} available — review in Settings`}
                   {...({
                     interestfor: updateTipId,
                   } as React.ButtonHTMLAttributes<HTMLButtonElement>)}
@@ -222,7 +222,7 @@ export const TabBar: React.FC<TabBarProps> = ({
                   className="update-hint-popover"
                   {...({ popover: 'hint' } as React.HTMLAttributes<HTMLDivElement>)}
                 >
-                  Update to latest version
+                  v{updateAvailableVersion} available — review in Settings
                 </div>
               </>
             ))}

@@ -151,11 +151,14 @@ export const App = forwardRef<AppHandle, AppProps>(
       isChecking: isCheckingUpdate,
       isInstalling: isInstallingUpdate,
       lastCheckResult,
+      lastCheckedAt,
       canCheckForUpdates,
       checkForUpdates,
       installUpdate,
+      openReleasePage,
     } = useAppUpdater({
       isTauri,
+      isSettingsOpen: isFlipped,
       onNotify: showToast,
     });
 
@@ -788,7 +791,7 @@ export const App = forwardRef<AppHandle, AppProps>(
                 isTauri={isTauri}
                 updateAvailableVersion={updateAvailableVersion}
                 isInstallingUpdate={isInstallingUpdate}
-                onInstallUpdate={() => void installUpdate()}
+                onReviewUpdate={() => setIsFlipped(true)}
                 onSelectTab={setActiveTabId}
                 onAddTab={handleAddTab}
                 onCloseTab={handleCloseTab}
@@ -878,10 +881,12 @@ export const App = forwardRef<AppHandle, AppProps>(
                 isCheckingUpdate={isCheckingUpdate}
                 isInstallingUpdate={isInstallingUpdate}
                 lastCheckResult={lastCheckResult}
+                lastCheckedAt={lastCheckedAt}
                 canCheckForUpdates={canCheckForUpdates}
                 toastMessage={toastMessage}
                 onCheckForUpdates={() => void checkForUpdates()}
                 onInstallUpdate={() => void installUpdate()}
+                onOpenReleasePage={() => void openReleasePage(updateAvailableVersion ?? appVersion)}
                 onUpdateSettings={handleUpdateSettings}
                 onRefreshRates={() => void handleRefreshRates(true)}
                 onRestoreArchivedTab={handleRestoreArchivedTab}

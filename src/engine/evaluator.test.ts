@@ -33,7 +33,13 @@ import {
   resolveEffectiveScheme,
 } from './storage';
 import { TOUR_SPEED } from '../hooks/useLiveTutorial';
-import { normalizeMockUpdateVersion, resolveInitialAppVersion } from '../hooks/useAppUpdater';
+import {
+  buildReleasePageUrl,
+  formatCheckedAgo,
+  normalizeMockUpdateVersion,
+  resolveInitialAppVersion,
+  UPDATE_CHECK_INTERVAL_MS,
+} from '../hooks/useAppUpdater';
 import {
   getAppRouteHref,
   getHomeRouteHref,
@@ -509,6 +515,20 @@ describe('on/c Numi evaluation engine', () => {
     expect(normalizeMockUpdateVersion('javascript:alert(1)')).toBeNull();
     expect(normalizeMockUpdateVersion('1.0')).toBeNull();
     expect(resolveInitialAppVersion()).toMatch(/^\d+\.\d+\.\d+/);
+
+    expect(UPDATE_CHECK_INTERVAL_MS).toBe(6 * 60 * 60 * 1_000);
+    expect(buildReleasePageUrl('1.3.2')).toBe('https://github.com/mj0lken/on-c/releases/tag/v1.3.2');
+    expect(buildReleasePageUrl('v1.3.2')).toBe('https://github.com/mj0lken/on-c/releases/tag/v1.3.2');
+    expect(buildReleasePageUrl(null)).toBe('https://github.com/mj0lken/on-c/releases/latest');
+    expect(buildReleasePageUrl('../evil')).toBe('https://github.com/mj0lken/on-c/releases/latest');
+
+    const now = 1_750_000_000_000;
+    expect(formatCheckedAgo(null, now)).toBeNull();
+    expect(formatCheckedAgo(now - 20_000, now)).toBe('just now');
+    expect(formatCheckedAgo(now - 14 * 60_000, now)).toBe('14m ago');
+    expect(formatCheckedAgo(now - 3 * 3_600_000, now)).toBe('3h ago');
+    expect(formatCheckedAgo(now - 30 * 3_600_000, now)).toBe('yesterday');
+    expect(formatCheckedAgo(now - 72 * 3_600_000, now)).toBe('3d ago');
   });
 
   it('progressively compacts large and decimal values to fit narrow answer columns', () => {

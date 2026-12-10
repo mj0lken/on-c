@@ -28,8 +28,8 @@ const REPO_URL = 'https://github.com/mj0lken/on-c';
 const NUMI_URL = 'https://numi.app';
 
 const DEFAULT_APP_SIZE: SavedAppSize = { width: 520, height: 580 };
-const MIN_APP_WIDTH = 360;
-const MIN_APP_HEIGHT = 400;
+const MIN_APP_WIDTH = 380;
+const MIN_APP_HEIGHT = 420;
 
 let cachedSupportsDisplayTransition: boolean | undefined;
 

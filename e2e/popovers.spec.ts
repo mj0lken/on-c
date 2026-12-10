@@ -459,3 +459,85 @@ test('Escape closes Settings currency picker popover without flipping out of Set
   await page.keyboard.press('Escape');
   await expect(page.locator('.calc-flipper.is-flipped')).toHaveCount(0);
 });
+
+test('desktop updater checks on Settings open, swaps version pill on hover, and opens release link before updating', async ({
+  context,
+}) => {
+  const tauriPage = await context.newPage();
+  await tauriPage.addInitScript(() => {
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    let checkCount = 0;
+    (window as unknown as Record<string, unknown>).__UPDATER_CALLS__ = calls;
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        calls.push({ cmd, args });
+        if (cmd === 'plugin:app|version') return '1.3.1';
+        if (cmd === 'plugin:updater|check') {
+          checkCount += 1;
+          // 1st check (startup) & 2nd check (opening Settings): up to date
+          // 3rd check (manual click): returns update v1.3.2
+          if (checkCount >= 3) {
+            return {
+              rid: 42,
+              currentVersion: '1.3.1',
+              version: '1.3.2',
+              date: '2026-12-10T09:00:00Z',
+              body: 'Fixes',
+              rawJson: {},
+            };
+          }
+          return null;
+        }
+        return null;
+      },
+      transformCallback: () => 0,
+    };
+  });
+
+  await tauriPage.goto('/app');
+  await tauriPage.waitForTimeout(1_850); // wait for startup check
+
+  // Opening Settings triggers an automatic check and renders "Latest version · checked just now"
+  await tauriPage.locator('[data-tour-target="settings-btn"]').click();
+  await expect(tauriPage.locator('.version-setting-desc')).toContainText('Latest version · checked just now');
+
+  // Single-pill hover swaps v1.3.1 -> Check for update in place
+  const pill = tauriPage.locator('.version-pill-btn');
+  await expect(pill.locator('.version-pill-ver')).toBeVisible();
+  await expect(pill.locator('.version-pill-ver')).toHaveText('v1.3.1');
+  await expect(pill.locator('.version-pill-action')).toBeHidden();
+
+  await pill.hover();
+  await expect(pill.locator('.version-pill-ver')).toBeHidden();
+  await expect(pill.locator('.version-pill-action')).toBeVisible();
+  await expect(pill.locator('.version-pill-action')).toHaveText('Check for update');
+
+  // Manual click finds v1.3.2 -> shows "v1.3.2 available · on v1.3.1 · View release ↗" + single Update button
+  await pill.click();
+  await expect(tauriPage.locator('.version-setting-desc')).toContainText('v1.3.2 available');
+  await expect(tauriPage.locator('.version-setting-desc')).toContainText('on v1.3.1');
+  const releaseBtn = tauriPage.getByRole('button', { name: /View release/i });
+  await expect(releaseBtn).toBeVisible();
+  await expect(tauriPage.locator('.version-update-btn')).toBeVisible();
+
+  await releaseBtn.click();
+  await expect
+    .poll(async () =>
+      tauriPage.evaluate(() =>
+        (
+          (window as unknown as Record<string, Array<{ cmd: string; args: Record<string, unknown> }>>)
+            .__UPDATER_CALLS__ ?? []
+        ).filter((c) => c.cmd === 'open_release_page')
+      )
+    )
+    .toEqual([{ cmd: 'open_release_page', args: { version: '1.3.2' } }]);
+
+  // Flipping back shows pulsing titlebar icon, which flips to Settings (does NOT immediately install)
+  await tauriPage.locator('.flip-back-btn').click();
+  const titlebarUpdateBtn = tauriPage.locator('.update-alert-btn');
+  await expect(titlebarUpdateBtn).toBeVisible();
+  await titlebarUpdateBtn.click();
+  await expect(tauriPage.locator('.calc-flipper.is-flipped')).toBeVisible();
+
+  await tauriPage.close();
+});
