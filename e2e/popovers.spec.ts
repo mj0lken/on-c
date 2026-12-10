@@ -896,6 +896,8 @@ test('Accessibility Mode (AA) works across Light & Dark, persists on /app, and e
 
   const aaToggle = page.locator('[data-tour-target="settings-a11y-toggle"]');
   await expect(aaToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(aaToggle.locator('svg[aria-hidden="true"]')).toBeVisible();
+  await expect(aaToggle).toHaveText('AA');
   await aaToggle.hover();
   const aaTipPlacement = await aaToggle.evaluate((el) => {
     const cs = getComputedStyle(el, '::after');

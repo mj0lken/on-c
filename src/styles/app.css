@@ -2452,6 +2452,10 @@ progress.loading-spinner:indeterminate {
 .font-toggle-btn {
   height: 30px;
   padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4.5px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: var(--bg-subtle);

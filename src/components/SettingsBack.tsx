@@ -351,7 +351,18 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
               className="font-toggle-btn seg-btn-has-tip seg-btn-tip-end seg-btn-tip-below"
               onClick={() => onUpdateSettings({ accessibilityMode: !isA11yMode })}
             >
-              AA
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.3" stroke="currentColor" strokeWidth="1.35" />
+                <circle cx="8" cy="4.8" r="1.05" fill="currentColor" />
+                <path
+                  d="M4.8 7.2h6.4M8 7.2v2.4m0 0-1.5 2.4M8 9.6l1.5 2.4"
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>AA</span>
             </button>
           </div>
         </section>
