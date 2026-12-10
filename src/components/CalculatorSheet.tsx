@@ -874,6 +874,11 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
                             const cleaned = rows.map((r, i) => (i === idx ? { ...r, text: '' } : r));
                             onUpdateRows(cleaned, undefined, false);
                             onOpenCharPicker();
+                          } else if (isUnitsCommand(row.text)) {
+                            cursorRef.current = { rowIndex: idx, start: 0, end: 0 };
+                            const cleaned = rows.map((r, i) => (i === idx ? { ...r, text: '' } : r));
+                            onUpdateRows(cleaned, undefined, false);
+                            onOpenUnits();
                           } else {
                             onOpenHelp();
                           }

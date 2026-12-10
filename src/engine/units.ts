@@ -52,25 +52,25 @@ const UNIT_LIST: UnitDef[] = [
   { id: 'l', symbol: 'L', category: 'volume', toBase: 1, aliases: ['l', 'liter', 'liters', 'litre', 'litres'] },
   { id: 'tsp', symbol: 'tsp', category: 'volume', toBase: 0.00492892159375, aliases: ['tsp', 'teaspoon', 'teaspoons'] },
   { id: 'tbsp', symbol: 'tbsp', category: 'volume', toBase: 0.01478676478125, aliases: ['tbsp', 'tablespoon', 'tablespoons'] },
-  { id: 'floz', symbol: 'fl oz', category: 'volume', toBase: 0.0295735295625, aliases: ['floz', 'fl oz', 'fluid ounce', 'fluid ounces'] },
+  { id: 'floz', symbol: 'fl oz', category: 'volume', toBase: 0.0295735295625, aliases: ['fluid ounce', 'fluid ounces', 'floz', 'fl oz'] },
   { id: 'cup', symbol: 'cup', category: 'volume', toBase: 0.2365882365, aliases: ['cup', 'cups'] },
-  { id: 'pint', symbol: 'pt', category: 'volume', toBase: 0.473176473, aliases: ['pint', 'pints'] },
+  { id: 'pint', symbol: 'pint', category: 'volume', toBase: 0.473176473, aliases: ['pint', 'pints'] },
   { id: 'qt', symbol: 'qt', category: 'volume', toBase: 0.946352946, aliases: ['qt', 'quart', 'quarts'] },
   { id: 'gal', symbol: 'gal', category: 'volume', toBase: 3.785411784, aliases: ['gal', 'gallon', 'gallons'] },
 
   // Area (base: m²)
-  { id: 'cm2', symbol: 'cm²', category: 'area', toBase: 0.0001, aliases: ['cm2', 'cm²', 'sq cm', 'sqft_cm'] },
-  { id: 'm2', symbol: 'm²', category: 'area', toBase: 1, aliases: ['m2', 'm²', 'sqm', 'sq m', 'square meter', 'square meters'] },
-  { id: 'km2', symbol: 'km²', category: 'area', toBase: 1_000_000, aliases: ['km2', 'km²', 'sq km', 'square kilometer', 'square kilometers'] },
-  { id: 'in2', symbol: 'in²', category: 'area', toBase: 0.00064516, aliases: ['in2', 'in²', 'sq in', 'square inch', 'square inches'] },
-  { id: 'ft2', symbol: 'ft²', category: 'area', toBase: 0.09290304, aliases: ['ft2', 'ft²', 'sqft', 'sq ft', 'square foot', 'square feet'] },
+  { id: 'cm2', symbol: 'cm²', category: 'area', toBase: 0.0001, aliases: ['cm2', 'cm²', 'square centimeter', 'square centimeters', 'square centimetre', 'square centimetres', 'sq cm'] },
+  { id: 'm2', symbol: 'm²', category: 'area', toBase: 1, aliases: ['m2', 'm²', 'square meter', 'square meters', 'square metre', 'square metres', 'sqm', 'sq m'] },
+  { id: 'km2', symbol: 'km²', category: 'area', toBase: 1_000_000, aliases: ['km2', 'km²', 'square kilometer', 'square kilometers', 'square kilometre', 'square kilometres', 'sq km'] },
+  { id: 'in2', symbol: 'in²', category: 'area', toBase: 0.00064516, aliases: ['in2', 'in²', 'square inch', 'square inches', 'sq in'] },
+  { id: 'ft2', symbol: 'ft²', category: 'area', toBase: 0.09290304, aliases: ['ft2', 'ft²', 'square foot', 'square feet', 'sqft', 'sq ft'] },
   { id: 'acre', symbol: 'acre', category: 'area', toBase: 4046.8564224, aliases: ['acre', 'acres'] },
   { id: 'ha', symbol: 'ha', category: 'area', toBase: 10_000, aliases: ['ha', 'hectare', 'hectares'] },
 
   // Speed (base: m/s)
-  { id: 'mps', symbol: 'm/s', category: 'speed', toBase: 1, aliases: ['mps', 'm/s'] },
-  { id: 'kph', symbol: 'km/h', category: 'speed', toBase: 1 / 3.6, aliases: ['kph', 'kmh', 'km/h'] },
-  { id: 'mph', symbol: 'mph', category: 'speed', toBase: 0.44704, aliases: ['mph'] },
+  { id: 'mps', symbol: 'm/s', category: 'speed', toBase: 1, aliases: ['meters per second', 'meter per second', 'metres per second', 'mps', 'm/s'] },
+  { id: 'kph', symbol: 'km/h', category: 'speed', toBase: 1 / 3.6, aliases: ['kilometers per hour', 'kilometer per hour', 'kilometres per hour', 'kph', 'kmh', 'km/h'] },
+  { id: 'mph', symbol: 'mph', category: 'speed', toBase: 0.44704, aliases: ['miles per hour', 'mile per hour', 'mph'] },
   { id: 'knot', symbol: 'kn', category: 'speed', toBase: 0.514444444, aliases: ['knot', 'knots', 'kn'] },
 
   // Digital / Data (base: byte)

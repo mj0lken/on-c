@@ -119,7 +119,7 @@ export function highlightLine(
     return [{ type: 'separator', text: line }];
   }
 
-  if (isHelpCommand(line) || isCharCommand(line)) {
+  if (isHelpCommand(line) || isUnitsCommand(line) || isCharCommand(line)) {
     return [{ type: 'command', text: line }];
   }
 
@@ -256,6 +256,18 @@ export function highlightLine(
       continue;
     }
 
+    // Multi-word unit phrases (`fl oz`, `sq cm`, `square feet`, `nautical miles`, `metric tons`, `miles per hour`, etc.)
+    const multiWordUnitMatch =
+      /^(?:fl\s+oz|fluid\s+ounces?|nautical\s+miles?|metric\s+tons?|sq\s+(?:cm|m|km|in|ft)|square\s+(?:centimet(?:er|re)s?|kilomet(?:er|re)s?|met(?:er|re)s?|inch(?:es)?|feet|foot)|met(?:er|re)s?\s+per\s+second|kilomet(?:er|re)s?\s+per\s+hour|miles?\s+per\s+hour)\b/i.exec(
+        rest
+      );
+    if (multiWordUnitMatch) {
+      const normalizedKey = multiWordUnitMatch[0].replace(/\s+/g, ' ');
+      pushSpan('unit', multiWordUnitMatch[0], resolveUnit(normalizedKey)?.category);
+      i += multiWordUnitMatch[0].length;
+      continue;
+    }
+
     // Identifiers / words (including π, τ, φ, m², km/h)
     const speedMatch = /^(?:km\/h|m\/s)\b/i.exec(rest);
     if (speedMatch) {
@@ -264,8 +276,8 @@ export function highlightLine(
       continue;
     }
 
-    // Area superscript units (mm², cm², m², km²) before general identifiers
-    const areaSuperMatch = /^(?:mm|cm|m|km)²/i.exec(rest);
+    // Area superscript units (mm², cm², m², km², in², ft²) before general identifiers
+    const areaSuperMatch = /^(?:mm|cm|m|km|in|ft)²/i.exec(rest);
     if (areaSuperMatch) {
       pushUnit(areaSuperMatch[0]);
       i += areaSuperMatch[0].length;

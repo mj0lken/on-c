@@ -80,7 +80,7 @@ export function autoSpaceExpression(
       const afterNum = nextText.slice(numEnd, codeEnd);
 
       const unitOrCurrMatch =
-        /^(?:(?:mm|cm|m|km)²|(?:cm|m|km|in|ft)2(?![A-Za-z0-9_])|km\/h(?![A-Za-z0-9_])|m\/s(?![A-Za-z0-9_])|[A-Za-z]+)/i.exec(
+        /^(?:(?:mm|cm|m|km|in|ft)²|(?:cm|m|km|in|ft)2(?![A-Za-z0-9_])|km\/h(?![A-Za-z0-9_])|m\/s(?![A-Za-z0-9_])|[A-Za-z]+)/i.exec(
           afterNum
         );
 

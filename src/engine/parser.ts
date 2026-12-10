@@ -1,5 +1,5 @@
 import { AngleUnit, CalcValue, DisplayBase } from '../types';
-import { convertCurrency, resolveCurrency, SYMBOL_TO_CURRENCY } from './currencies';
+import { convertCurrency, isDynamicCurrency, resolveCurrency, SYMBOL_TO_CURRENCY } from './currencies';
 import { areUnitsCompatible, convertUnitValue, resolveUnit, UNITS_BY_ID } from './units';
 
 export interface EvalContext {
@@ -51,9 +51,11 @@ function normalizePhraseOperators(input: string): string {
     .replace(/\bnautical\s+miles?\b/gi, ' nmi ')
     .replace(/\bfluid\s+ounces?\b/gi, ' floz ')
     .replace(/\bfl\s+oz\b/gi, ' floz ')
-    .replace(/\bsquare\s+meters?\b/gi, ' m2 ')
+    .replace(/\bsquare\s+centimet(?:er|re)s?\b/gi, ' cm2 ')
+    .replace(/\bsq\s+cm\b/gi, ' cm2 ')
+    .replace(/\bsquare\s+met(?:er|re)s?\b/gi, ' m2 ')
     .replace(/\bsq\s+m\b/gi, ' m2 ')
-    .replace(/\bsquare\s+kilometers?\b/gi, ' km2 ')
+    .replace(/\bsquare\s+kilomet(?:er|re)s?\b/gi, ' km2 ')
     .replace(/\bsq\s+km\b/gi, ' km2 ')
     .replace(/\bsquare\s+feet\b/gi, ' ft2 ')
     .replace(/\bsquare\s+foot\b/gi, ' ft2 ')
@@ -61,8 +63,11 @@ function normalizePhraseOperators(input: string): string {
     .replace(/\bsquare\s+inch(?:es)?\b/gi, ' in2 ')
     .replace(/\bsq\s+in\b/gi, ' in2 ')
     .replace(/\bmetric\s+tons?\b/gi, ' tonne ')
-    .replace(/\bkm\/h\b/gi, ' kph ')
-    .replace(/\bm\/s\b/gi, ' mps ');
+    .replace(/\bmet(?:er|re)s?\s+per\s+second\b/gi, ' mps ')
+    .replace(/\bkilomet(?:er|re)s?\s+per\s+hour\b/gi, ' kph ')
+    .replace(/\bmiles?\s+per\s+hour\b/gi, ' mph ')
+    .replace(/(?<![A-Za-z_])km\/h(?![A-Za-z_])/gi, ' kph ')
+    .replace(/(?<![A-Za-z_])m\/s(?![A-Za-z_])/gi, ' mps ');
 }
 
 function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null {
@@ -213,18 +218,22 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
       continue;
     }
 
-    if (ch === '"' && tokens.length > 0 && tokens[tokens.length - 1].kind === 'num') {
+    const prevTok = tokens[tokens.length - 1];
+    const prevAllowsQuoteUnit =
+      prevTok?.kind === 'num' ||
+      (prevTok?.kind === 'ident' && ['in', 'to', 'as'].includes(prevTok.value.toLowerCase()));
+    if (ch === '"' && prevAllowsQuoteUnit) {
       tokens.push({ kind: 'quoteUnit', unitId: 'in' });
       i += 1;
       continue;
     }
-    if (ch === "'" && tokens.length > 0 && tokens[tokens.length - 1].kind === 'num') {
+    if (ch === "'" && prevAllowsQuoteUnit) {
       tokens.push({ kind: 'quoteUnit', unitId: 'ft' });
       i += 1;
       continue;
     }
 
-    const areaSuperMatch = /^(?:mm|cm|m|km)²/i.exec(rest);
+    const areaSuperMatch = /^(?:mm|cm|m|km|in|ft)²/i.exec(rest);
     if (areaSuperMatch) {
       tokens.push({ kind: 'ident', value: areaSuperMatch[0] });
       i += areaSuperMatch[0].length;
@@ -397,6 +406,17 @@ class ExpressionParser {
         return makeNumber(val.amount, 'dec');
       }
 
+      // When converting a physical unit, resolve units first (e.g. `1000 ml in CUP` stays volume)
+      // and never convert a physical unit into a currency.
+      if (val.kind === 'unit' && val.unit) {
+        const unitDef = resolveUnit(t.value);
+        if (!unitDef) return null;
+        this.pos++;
+        const conv = convertUnitValue(val.amount, val.unit, unitDef.id);
+        if (conv === null) return null;
+        return { kind: 'unit', amount: conv, unit: unitDef.id };
+      }
+
       // Currency target (`in EUR`, `to sek`)
       const curr = resolveCurrency(t.value, this.ctx.defaultCurrency);
       if (curr) {
@@ -410,21 +430,17 @@ class ExpressionParser {
         };
       }
 
-      // Unit target (`in cm`, `to miles`, `in F`)
+      // Unit target (`in cm`, `to miles`, `in F`) — never convert currency or date to a physical unit
       const unitDef = resolveUnit(t.value);
       if (unitDef) {
+        if (val.kind === 'date' || val.kind === 'currency') return null;
         this.pos++;
-        if (val.kind === 'unit' && val.unit) {
-          const conv = convertUnitValue(val.amount, val.unit, unitDef.id);
-          if (conv === null) return null;
-          return { kind: 'unit', amount: conv, unit: unitDef.id };
-        }
-        if (val.kind === 'date') return null;
         return { kind: 'unit', amount: val.amount, unit: unitDef.id };
       }
     }
 
     if (t.kind === 'currSym') {
+      if (val.kind === 'unit' || val.kind === 'date') return null;
       this.pos++;
       const sourceCode = val.kind === 'currency' && val.currency ? val.currency : this.ctx.defaultCurrency;
       return {
@@ -436,6 +452,7 @@ class ExpressionParser {
     }
 
     if (t.kind === 'degSym') {
+      if (val.kind === 'currency' || val.kind === 'date') return null;
       this.pos++;
       const targetId = t.tempUnit ?? 'deg';
       if (val.kind === 'unit' && val.unit) {
@@ -444,6 +461,17 @@ class ExpressionParser {
         return { kind: 'unit', amount: conv, unit: targetId };
       }
       return { kind: 'unit', amount: val.amount, unit: targetId };
+    }
+
+    if (t.kind === 'quoteUnit') {
+      if (val.kind === 'currency' || val.kind === 'date') return null;
+      this.pos++;
+      if (val.kind === 'unit' && val.unit) {
+        const conv = convertUnitValue(val.amount, val.unit, t.unitId);
+        if (conv === null) return null;
+        return { kind: 'unit', amount: conv, unit: t.unitId };
+      }
+      return { kind: 'unit', amount: val.amount, unit: t.unitId };
     }
 
     return null;
@@ -935,9 +963,23 @@ class ExpressionParser {
       if (next.kind === 'ident') {
         const low = next.value.toLowerCase();
 
-        // Clarifying currency code on `$30 CAD` or `30 USD`
+        // Clarifying currency code on `$30 CAD` or `30 USD`.
+        // Dynamic FX codes that collide with physical units (e.g. CUP vs cup, KGS vs kg)
+        // only resolve as currency when explicitly paired with a currency conversion target.
         const curr = resolveCurrency(next.value, this.ctx.defaultCurrency);
-        if (curr && (atom.kind === 'number' || (atom.kind === 'currency' && atom.currency === 'USD'))) {
+        const unitCandidate = resolveUnit(next.value);
+        const preferUnitOverDynamicCurr =
+          curr !== null &&
+          unitCandidate !== null &&
+          isDynamicCurrency(next.value) &&
+          atom.kind === 'number' &&
+          !this.hasUpcomingCurrencyConversionTarget(1);
+
+        if (
+          curr &&
+          !preferUnitOverDynamicCurr &&
+          (atom.kind === 'number' || (atom.kind === 'currency' && atom.currency === 'USD'))
+        ) {
           this.pos++;
           atom = { kind: 'currency', amount: atom.amount, currency: curr };
           continue;
@@ -1001,6 +1043,24 @@ class ExpressionParser {
     }
 
     return atom;
+  }
+
+  /**
+   * Returns true if the tokens immediately at `offset` form `in/to/as <currency>`
+   * (used to disambiguate dynamic FX codes like `CUP` or `KGS` from physical units).
+   */
+  private hasUpcomingCurrencyConversionTarget(offset: number): boolean {
+    const kw = this.peek(offset);
+    const target = this.peek(offset + 1);
+    if (!kw || kw.kind !== 'ident' || !['in', 'to', 'as'].includes(kw.value.toLowerCase())) {
+      return false;
+    }
+    if (!target) return false;
+    if (target.kind === 'currSym') return true;
+    if (target.kind === 'ident') {
+      return resolveCurrency(target.value, this.ctx.defaultCurrency) !== null;
+    }
+    return false;
   }
 
   /**
@@ -1077,6 +1137,9 @@ class ExpressionParser {
       // If inner already got clarified e.g. `$30 CAD` or `$30 USD`, keep inner's currency
       if (inner.kind === 'currency' && inner.currency) {
         return inner;
+      }
+      if (inner.kind === 'unit' || inner.kind === 'date') {
+        return null;
       }
       return { kind: 'currency', amount: inner.amount, currency: tok.code };
     }

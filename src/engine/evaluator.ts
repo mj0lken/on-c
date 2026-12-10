@@ -5,10 +5,10 @@ import {
   SheetRow,
   ThousandsSeparator,
 } from '../types';
-import { convertCurrency, CURRENCIES } from './currencies';
+import { convertCurrency, CURRENCIES, resolveCurrency } from './currencies';
 import { evaluateExpressionString, FutureReferenceError } from './parser';
-import { highlightLine, isCharCommand, isHelpCommand, isSeparatorLine } from './tokenizer';
-import { UNITS_BY_ID } from './units';
+import { highlightLine, isCharCommand, isHelpCommand, isSeparatorLine, isUnitsCommand } from './tokenizer';
+import { resolveUnit, UNITS_BY_ID } from './units';
 
 const RESERVED_VAR_NAMES = new Set([
   'ans',
@@ -299,13 +299,17 @@ export function evaluateSheet(
       continue;
     }
 
-    if (isHelpCommand(raw) || isCharCommand(raw)) {
+    if (isHelpCommand(raw) || isUnitsCommand(raw) || isCharCommand(raw)) {
       results.push({
         rowId: row.id,
         lineIndex: i,
         kind: 'command',
         value: null,
-        formatted: isCharCommand(raw) ? 'Open Symbols ↵' : 'Open Help ↵',
+        formatted: isCharCommand(raw)
+          ? 'Open Symbols ↵'
+          : isUnitsCommand(raw)
+            ? 'Open Units ↵'
+            : 'Open Help ↵',
         autoVar: row.autoVar,
         isLatestAns: false,
         highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency),
@@ -396,9 +400,20 @@ export function evaluateSheet(
       });
 
       // Numi-style trailing descriptive noun fallback: e.g. `ans - 5% discount` or `$120 / 4 people`
+      // Never strip a known unit/currency or a failed conversion target (`... in/to/as <target>`).
       if (!evaluated) {
-        const strippedTrailingWord = exprText.replace(/\s+[A-Za-z]{2,}\s*$/, '');
-        if (strippedTrailingWord !== exprText && /[0-9%$€£¥+\-*/^()]/.test(strippedTrailingWord)) {
+        const trailingMatch = /\s+([A-Za-z]{2,})\s*$/.exec(exprText);
+        const trailingWord = trailingMatch?.[1] ?? '';
+        const strippedTrailingWord = trailingMatch
+          ? exprText.slice(0, trailingMatch.index)
+          : exprText;
+        if (
+          trailingWord &&
+          !resolveUnit(trailingWord) &&
+          !resolveCurrency(trailingWord, settings.defaultCurrency) &&
+          !/\b(?:in|to|as)\s*$/i.test(strippedTrailingWord) &&
+          /[0-9%$€£¥+\-*/^()]/.test(strippedTrailingWord)
+        ) {
           evaluated = evaluateExpressionString(strippedTrailingWord, {
             ans: runningAns,
             variables: activeVars,

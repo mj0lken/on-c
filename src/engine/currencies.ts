@@ -169,6 +169,11 @@ export function resolveCurrency(token: string, defaultCurrency = 'USD'): string 
 /** ISO codes added at runtime from the FX feed (not in the curated CURRENCIES table). */
 const DYNAMIC_CODES = new Set<string>();
 
+export function isDynamicCurrency(token: string): boolean {
+  const upper = token.toUpperCase();
+  return token === upper && DYNAMIC_CODES.has(upper);
+}
+
 /** Adds every ISO code returned by the FX feed so all currencies are usable. */
 export function registerCurrencies(codes: Iterable<string>): void {
   let names: Intl.DisplayNames | null = null;
