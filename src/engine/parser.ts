@@ -849,18 +849,25 @@ class ExpressionParser {
         return makeNumber(factorial(x));
       case 'gcd': {
         if (args.length < 2 || args.some((arg) => !Number.isFinite(arg.amount))) return null;
-        const gcdVal = args.reduce((acc, cur) => gcdTwo(acc, cur.amount), args[0].amount);
-        if (!Number.isFinite(gcdVal)) return null;
+        let gcdVal = Math.abs(Math.trunc(args[0].amount));
+        for (let idx = 1; idx < args.length; idx++) {
+          gcdVal = gcdTwo(gcdVal, args[idx].amount);
+          if (!Number.isFinite(gcdVal)) return null;
+        }
         return makeNumber(gcdVal);
       }
       case 'lcm': {
         if (args.length < 2 || args.some((arg) => !Number.isFinite(arg.amount))) return null;
-        let lcmVal = args[0].amount;
+        let lcmVal = Math.abs(Math.trunc(args[0].amount));
         for (let idx = 1; idx < args.length; idx++) {
-          const cur = args[idx].amount;
+          const cur = Math.abs(Math.trunc(args[idx].amount));
+          if (lcmVal === 0 || cur === 0) {
+            lcmVal = 0;
+            continue;
+          }
           const g = gcdTwo(lcmVal, cur);
-          if (!Number.isFinite(g)) return null;
-          lcmVal = g === 0 ? 0 : Math.abs((lcmVal * cur) / g);
+          if (!Number.isFinite(g) || g === 0) return null;
+          lcmVal = (lcmVal / g) * cur;
           if (!Number.isFinite(lcmVal)) return null;
         }
         return makeNumber(lcmVal);
