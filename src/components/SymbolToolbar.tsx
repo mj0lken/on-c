@@ -36,7 +36,7 @@ interface SymbolToolbarProps {
   afterCharSlot?: React.ReactNode;
 }
 
-export const SymbolToolbar = forwardRef<SymbolToolbarHandle, SymbolToolbarProps>(
+export const SymbolToolbar = React.memo(forwardRef<SymbolToolbarHandle, SymbolToolbarProps>(
   (
     {
       isOpen,
@@ -324,5 +324,5 @@ export const SymbolToolbar = forwardRef<SymbolToolbarHandle, SymbolToolbarProps>
       </>
     );
   }
-);
+));
 SymbolToolbar.displayName = 'SymbolToolbar';

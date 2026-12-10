@@ -3,7 +3,6 @@ import ReactDOM from 'react-dom/client';
 import './styles/fonts.css';
 import { RootShell } from './RootShell';
 import './styles/app.css';
-import './styles/landing.css';
 
 // Wire ARIA relationships and `popover="hint"` fallback before loading polyfills
 const ownedHintTriggers = new WeakSet<Element>();
@@ -107,15 +106,6 @@ if (typeof HTMLElement !== 'undefined' && !Object.hasOwn(HTMLElement.prototype, 
   void import('@microsoft/focusgroup-polyfill').then((mod) => {
     if (typeof mod.polyfill === 'function') {
       mod.polyfill(document.documentElement);
-    }
-  });
-}
-
-// Conditionally load `Temporal` polyfill in the background so initial render is never blocked
-if (typeof (globalThis as Record<string, unknown>).Temporal === 'undefined') {
-  void import('temporal-polyfill').then((mod) => {
-    if (typeof (globalThis as Record<string, unknown>).Temporal === 'undefined') {
-      (globalThis as Record<string, unknown>).Temporal = mod.Temporal;
     }
   });
 }

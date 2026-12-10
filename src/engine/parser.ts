@@ -37,38 +37,76 @@ const MULTI_CHAR_SYMS = Object.keys(SYMBOL_TO_CURRENCY)
   .filter((s) => s.length > 1)
   .sort((a, b) => b.length - a.length);
 
+const MULTI_CHAR_SYM_FIRST_CHARS = new Set(MULTI_CHAR_SYMS.map((s) => s[0]));
+const MULTI_CHAR_OP_FIRST_CHARS = new Set(['<', '>', '*']);
+
 const SINGLE_CHAR_SYMS = new Set(
   Object.keys(SYMBOL_TO_CURRENCY).filter((s) => s.length === 1)
 );
 
+const RE_COLLAPSE_WS = /\s+/g;
+const RE_PHRASE_OPERATORS =
+  /\b(?:multiplied\s+by|divided\s+by|as\s+a\s+%\s+of|as\s+%\s+of|is\s+what\s+%\s+of|nautical\s+miles?|fluid\s+ounces?|fl\s+oz|square\s+centimet(?:er|re)s?|sq\s+cm|square\s+kilomet(?:er|re)s?|sq\s+km|square\s+met(?:er|re)s?|sq\s+m|square\s+feet|square\s+foot|sq\s+ft|square\s+inch(?:es)?|sq\s+in|metric\s+tons?|kilomet(?:er|re)s?\s+per\s+hour|met(?:er|re)s?\s+per\s+second|miles?\s+per\s+hour)\b|(?<![A-Za-z_])(?:km\/h|m\/s)(?![A-Za-z_])/gi;
+
+const PHRASE_OPERATOR_MAP: Record<string, string> = Object.assign(
+  Object.create(null) as Record<string, string>,
+  {
+    'multiplied by': ' * ',
+    'divided by': ' / ',
+    'as a % of': ' __as_pct_of__ ',
+    'as % of': ' __as_pct_of__ ',
+    'is what % of': ' __as_pct_of__ ',
+    'nautical mile': ' nmi ',
+    'nautical miles': ' nmi ',
+    'fluid ounce': ' floz ',
+    'fluid ounces': ' floz ',
+    'fl oz': ' floz ',
+    'square centimeter': ' cm2 ',
+    'square centimeters': ' cm2 ',
+    'square centimetre': ' cm2 ',
+    'square centimetres': ' cm2 ',
+    'sq cm': ' cm2 ',
+    'square kilometer': ' km2 ',
+    'square kilometers': ' km2 ',
+    'square kilometre': ' km2 ',
+    'square kilometres': ' km2 ',
+    'sq km': ' km2 ',
+    'square meter': ' m2 ',
+    'square meters': ' m2 ',
+    'square metre': ' m2 ',
+    'square metres': ' m2 ',
+    'sq m': ' m2 ',
+    'square feet': ' ft2 ',
+    'square foot': ' ft2 ',
+    'sq ft': ' ft2 ',
+    'square inch': ' in2 ',
+    'square inches': ' in2 ',
+    'sq in': ' in2 ',
+    'metric ton': ' tonne ',
+    'metric tons': ' tonne ',
+    'kilometer per hour': ' kph ',
+    'kilometers per hour': ' kph ',
+    'kilometre per hour': ' kph ',
+    'kilometres per hour': ' kph ',
+    'meter per second': ' mps ',
+    'meters per second': ' mps ',
+    'metre per second': ' mps ',
+    'metres per second': ' mps ',
+    'mile per hour': ' mph ',
+    'miles per hour': ' mph ',
+    'km/h': ' kph ',
+    'm/s': ' mps ',
+  }
+);
+
 function normalizePhraseOperators(input: string): string {
-  return input
-    .replace(/\bmultiplied\s+by\b/gi, ' * ')
-    .replace(/\bdivided\s+by\b/gi, ' / ')
-    .replace(/\bas\s+a\s+%\s+of\b/gi, ' __as_pct_of__ ')
-    .replace(/\bas\s+%\s+of\b/gi, ' __as_pct_of__ ')
-    .replace(/\bis\s+what\s+%\s+of\b/gi, ' __as_pct_of__ ')
-    .replace(/\bnautical\s+miles?\b/gi, ' nmi ')
-    .replace(/\bfluid\s+ounces?\b/gi, ' floz ')
-    .replace(/\bfl\s+oz\b/gi, ' floz ')
-    .replace(/\bsquare\s+centimet(?:er|re)s?\b/gi, ' cm2 ')
-    .replace(/\bsq\s+cm\b/gi, ' cm2 ')
-    .replace(/\bsquare\s+met(?:er|re)s?\b/gi, ' m2 ')
-    .replace(/\bsq\s+m\b/gi, ' m2 ')
-    .replace(/\bsquare\s+kilomet(?:er|re)s?\b/gi, ' km2 ')
-    .replace(/\bsq\s+km\b/gi, ' km2 ')
-    .replace(/\bsquare\s+feet\b/gi, ' ft2 ')
-    .replace(/\bsquare\s+foot\b/gi, ' ft2 ')
-    .replace(/\bsq\s+ft\b/gi, ' ft2 ')
-    .replace(/\bsquare\s+inch(?:es)?\b/gi, ' in2 ')
-    .replace(/\bsq\s+in\b/gi, ' in2 ')
-    .replace(/\bmetric\s+tons?\b/gi, ' tonne ')
-    .replace(/\bmet(?:er|re)s?\s+per\s+second\b/gi, ' mps ')
-    .replace(/\bkilomet(?:er|re)s?\s+per\s+hour\b/gi, ' kph ')
-    .replace(/\bmiles?\s+per\s+hour\b/gi, ' mph ')
-    .replace(/(?<![A-Za-z_])km\/h(?![A-Za-z_])/gi, ' kph ')
-    .replace(/(?<![A-Za-z_])m\/s(?![A-Za-z_])/gi, ' mps ');
+  return input.replace(RE_PHRASE_OPERATORS, (match) => {
+    const key = match.toLowerCase().replace(RE_COLLAPSE_WS, ' ');
+    return PHRASE_OPERATOR_MAP[key] ?? match;
+  });
 }
+
+const RE_WS_STICKY = /\s+/y;
 
 const RE_HEX_STICKY = /0x([0-9a-fA-F_]+)/iy;
 const RE_BIN_STICKY = /0b([01_]+)/iy;
@@ -94,23 +132,26 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     const ch = src[i];
 
     if (/\s/.test(ch)) {
-      i += 1;
+      const ws = matchSticky(RE_WS_STICKY, src, i);
+      i += ws ? ws[0].length : 1;
       continue;
     }
 
     // Multi-char currency symbol
-    let matchedSym = '';
-    for (const sym of MULTI_CHAR_SYMS) {
-      if (src.startsWith(sym, i)) {
-        matchedSym = sym;
-        break;
+    if (MULTI_CHAR_SYM_FIRST_CHARS.has(ch)) {
+      let matchedSym = '';
+      for (const sym of MULTI_CHAR_SYMS) {
+        if (src.startsWith(sym, i)) {
+          matchedSym = sym;
+          break;
+        }
       }
-    }
-    if (matchedSym) {
-      const code = resolveCurrency(matchedSym, defaultCurrency)!;
-      tokens.push({ kind: 'currSym', code, raw: matchedSym });
-      i += matchedSym.length;
-      continue;
+      if (matchedSym) {
+        const code = resolveCurrency(matchedSym, defaultCurrency)!;
+        tokens.push({ kind: 'currSym', code, raw: matchedSym });
+        i += matchedSym.length;
+        continue;
+      }
     }
 
     if (SINGLE_CHAR_SYMS.has(ch)) {
@@ -171,17 +212,17 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     }
 
     // Degree / temperature symbols °C, °F, °
-    if (src.startsWith('°C', i) || src.startsWith('°c', i)) {
-      tokens.push({ kind: 'degSym', tempUnit: 'C' });
-      i += 2;
-      continue;
-    }
-    if (src.startsWith('°F', i) || src.startsWith('°f', i)) {
-      tokens.push({ kind: 'degSym', tempUnit: 'F' });
-      i += 2;
-      continue;
-    }
     if (ch === '°') {
+      if (src.startsWith('°C', i) || src.startsWith('°c', i)) {
+        tokens.push({ kind: 'degSym', tempUnit: 'C' });
+        i += 2;
+        continue;
+      }
+      if (src.startsWith('°F', i) || src.startsWith('°f', i)) {
+        tokens.push({ kind: 'degSym', tempUnit: 'F' });
+        i += 2;
+        continue;
+      }
       tokens.push({ kind: 'degSym' });
       i += 1;
       continue;
@@ -203,7 +244,10 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
       continue;
     }
 
-    if (src.startsWith('<<', i) || src.startsWith('>>', i) || src.startsWith('**', i)) {
+    if (
+      MULTI_CHAR_OP_FIRST_CHARS.has(ch) &&
+      (src.startsWith('<<', i) || src.startsWith('>>', i) || src.startsWith('**', i))
+    ) {
       tokens.push({ kind: 'op', value: src.slice(i, i + 2) });
       i += 2;
       continue;

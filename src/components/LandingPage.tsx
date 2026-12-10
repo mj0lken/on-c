@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '../styles/landing.css';
 import { App, AppHandle } from '../App';
 import {
   getAppRouteHref,
@@ -18,9 +19,13 @@ import {
   resolveEffectiveScheme,
   SavedAppSize,
 } from '../engine/storage';
-import { useLiveTutorial } from '../hooks/useLiveTutorial';
 import { ThemePreference } from '../types';
-import { TutorialCursor } from './TutorialCursor';
+import type {
+  LiveTutorialControllerHandle,
+  LiveTutorialStatus,
+} from './LiveTutorialController';
+
+const LiveTutorialController = lazy(() => import('./LiveTutorialController'));
 
 const BREW_COMMAND = 'brew install --cask mj0lken/tap/on-c';
 const RELEASES_URL = 'https://github.com/mj0lken/on-c/releases/latest';
@@ -130,7 +135,28 @@ export const LandingPage: React.FC = () => {
   const appRouteHref = useMemo(() => getAppRouteHref(), []);
   const homeRouteHref = useMemo(() => getHomeRouteHref(), []);
 
-  const tutorial = useLiveTutorial(appRef, isAppMode);
+  const tutorialRef = useRef<LiveTutorialControllerHandle>(null);
+  const [everLandingMode, setEverLandingMode] = useState<boolean>(() => !isAppMode);
+  const [tourStatus, setTourStatus] = useState<LiveTutorialStatus>(() => {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return {
+      isPlaying: !isAppMode && !reducedMotion,
+      isFinished: false,
+    };
+  });
+
+  const handleTourStatusChange = useCallback((next: LiveTutorialStatus) => {
+    setTourStatus((prev) =>
+      prev.isPlaying === next.isPlaying && prev.isFinished === next.isFinished ? prev : next
+    );
+  }, []);
+
+  const handleUserInteract = useCallback(() => {
+    tutorialRef.current?.yieldToVisitor();
+  }, []);
 
   // When landing directly on `/app`, scroll to the bottom and focus the last row immediately
   useEffect(() => {
@@ -149,16 +175,17 @@ export const LandingPage: React.FC = () => {
         calcThemeRef.current = loadSavedSettings().theme;
         setPageTheme(loadPageTheme());
         setAppSize(loadSavedAppSize() ?? DEFAULT_APP_SIZE);
-        tutorial.yieldToVisitor();
+        tutorialRef.current?.yieldToVisitor();
       } else {
         calcThemeRef.current = 'dark';
         setPageTheme('light');
+        setEverLandingMode(true);
       }
       setIsAppMode(nextAppMode);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [tutorial]);
+  }, []);
 
   // Keep OS `prefers-color-scheme` tracked; if calculator theme is `system`, keep page contrasted
   useEffect(() => {
@@ -319,7 +346,7 @@ export const LandingPage: React.FC = () => {
         return;
       }
       e.preventDefault();
-      tutorial.yieldToVisitor();
+      tutorialRef.current?.yieldToVisitor();
       if (isPrivacyOpen) {
         void closePrivacyDrawerAnimated();
       }
@@ -334,7 +361,7 @@ export const LandingPage: React.FC = () => {
         appRef.current?.focusLastRow();
       });
     },
-    [appRouteHref, isPrivacyOpen, closePrivacyDrawerAnimated, tutorial]
+    [appRouteHref, isPrivacyOpen, closePrivacyDrawerAnimated]
   );
 
   const handleExitAppMode = useCallback(
@@ -348,6 +375,7 @@ export const LandingPage: React.FC = () => {
       }
       calcThemeRef.current = 'dark';
       setPageTheme('light');
+      setEverLandingMode(true);
       setIsAppMode(false);
     },
     [homeRouteHref]
@@ -403,8 +431,8 @@ export const LandingPage: React.FC = () => {
         const active = resizeDragRef.current;
         const frame = calcFrameRef.current;
         if (!active || !frame) return;
-        frame.style.setProperty('--app-card-w', `${active.latest.width}px`);
-        frame.style.setProperty('--app-card-h', `${active.latest.height}px`);
+        frame.style.setProperty('--calc-app-w', `${active.latest.width}px`);
+        frame.style.setProperty('--calc-app-h', `${active.latest.height}px`);
       });
     }
   }, []);
@@ -455,21 +483,21 @@ export const LandingPage: React.FC = () => {
     [appSize.width, appSize.height]
   );
 
-  const tourActionLabel = tutorial.isPlaying
+  const tourActionLabel = tourStatus.isPlaying
     ? 'Pause tutorial'
-    : tutorial.isFinished
+    : tourStatus.isFinished
       ? 'Replay tutorial'
       : 'Play tutorial';
 
   const handleTourPrimaryControl = useCallback(() => {
-    if (tutorial.isPlaying) {
-      tutorial.togglePlayPause();
-    } else if (tutorial.isFinished) {
-      tutorial.replayFromStart();
+    if (tourStatus.isPlaying) {
+      tutorialRef.current?.togglePlayPause();
+    } else if (tourStatus.isFinished) {
+      tutorialRef.current?.replayFromStart();
     } else {
-      tutorial.togglePlayPause();
+      tutorialRef.current?.togglePlayPause();
     }
-  }, [tutorial]);
+  }, [tourStatus.isPlaying, tourStatus.isFinished]);
 
   const calcFrameStyle = useMemo<React.CSSProperties | undefined>(
     () =>
@@ -588,7 +616,7 @@ export const LandingPage: React.FC = () => {
             ref={appRef}
             embeddedInSite
             persistSession={isAppMode}
-            onUserInteract={tutorial.yieldToVisitor}
+            onUserInteract={handleUserInteract}
             onCalcThemeChange={handleCalcThemeChange}
           />
 
@@ -625,11 +653,11 @@ export const LandingPage: React.FC = () => {
           <div className="calc-under-controls" role="group" aria-label="Calculator controls">
             <button
               type="button"
-              className={`calc-under-icon-btn${tutorial.isPlaying ? ' is-icon-only' : ''}`}
+              className={`calc-under-icon-btn${tourStatus.isPlaying ? ' is-icon-only' : ''}`}
               onClick={handleTourPrimaryControl}
               aria-label={tourActionLabel}
             >
-              {tutorial.isPlaying ? (
+              {tourStatus.isPlaying ? (
                 <>
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                     <rect x="3.5" y="3" width="3" height="10" rx="0.9" />
@@ -639,7 +667,7 @@ export const LandingPage: React.FC = () => {
                     Pause tutorial
                   </span>
                 </>
-              ) : tutorial.isFinished ? (
+              ) : tourStatus.isFinished ? (
                 <>
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <path
@@ -852,8 +880,18 @@ export const LandingPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Animated Tutorial Pointer Cursor (`popover="manual"` top-layer overlay) */}
-      <TutorialCursor cursor={tutorial.cursor} scopeRef={pageRootRef} />
+      {/* Animated Tutorial Pointer Cursor (`popover="manual"` top-layer overlay) — lazy-loaded only on `/` */}
+      {everLandingMode && (
+        <Suspense fallback={null}>
+          <LiveTutorialController
+            ref={tutorialRef}
+            appRef={appRef}
+            scopeRef={pageRootRef}
+            isAppMode={isAppMode}
+            onStatusChange={handleTourStatusChange}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

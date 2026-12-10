@@ -85,6 +85,10 @@ const MULTI_CHAR_CURRENCY_SYMBOLS = Object.keys(SYMBOL_TO_CURRENCY)
   .filter((s) => s.length > 1)
   .sort((a, b) => b.length - a.length);
 
+const MULTI_CHAR_CURRENCY_FIRST_CHARS = new Set(MULTI_CHAR_CURRENCY_SYMBOLS.map((s) => s[0]));
+
+const MULTI_CHAR_OP_FIRST_CHARS = new Set(['<', '>', '*']);
+
 const SINGLE_CHAR_CURRENCY_SYMBOLS = new Set(
   Object.keys(SYMBOL_TO_CURRENCY).filter((s) => s.length === 1)
 );
@@ -130,12 +134,23 @@ function matchSticky(re: RegExp, str: string, index: number): RegExpExecArray | 
 export function highlightLine(
   line: string,
   knownVariables: Set<string>,
-  defaultCurrency = 'USD'
+  defaultCurrency = 'USD',
+  knownVarsKey?: string
 ): HighlightSpan[] {
   if (line.length === 0) return [];
 
-  const varsSig =
-    knownVariables.size === 0 ? '' : Array.from(knownVariables).sort().join(',');
+  let varsSig = knownVarsKey;
+  if (varsSig === undefined) {
+    if (knownVariables.size === 0) {
+      varsSig = '';
+    } else {
+      let acc = '';
+      for (const v of knownVariables) {
+        acc = acc ? `${acc},${v}` : v;
+      }
+      varsSig = acc;
+    }
+  }
   const cacheKey = `${defaultCurrency}\0${varsSig}\0${line}`;
   const cached = HIGHLIGHT_CACHE.get(cacheKey);
   if (cached) return cached;
@@ -203,17 +218,19 @@ export function highlightLine(
     }
 
     // Multi-char currency symbols (CA$, HK$, CN¥, etc.)
-    let matchedCurrSym = '';
-    for (const sym of MULTI_CHAR_CURRENCY_SYMBOLS) {
-      if (codePart.startsWith(sym, i)) {
-        matchedCurrSym = sym;
-        break;
+    if (MULTI_CHAR_CURRENCY_FIRST_CHARS.has(ch)) {
+      let matchedCurrSym = '';
+      for (const sym of MULTI_CHAR_CURRENCY_SYMBOLS) {
+        if (codePart.startsWith(sym, i)) {
+          matchedCurrSym = sym;
+          break;
+        }
       }
-    }
-    if (matchedCurrSym) {
-      pushSpan('currency', matchedCurrSym);
-      i += matchedCurrSym.length;
-      continue;
+      if (matchedCurrSym) {
+        pushSpan('currency', matchedCurrSym);
+        i += matchedCurrSym.length;
+        continue;
+      }
     }
 
     // Single-char currency symbols ($, €, £, ¥, ₿, etc.)
@@ -242,24 +259,27 @@ export function highlightLine(
     }
 
     // Degree + temp symbols °C, °F, °
-    if (
-      codePart.startsWith('°C', i) ||
-      codePart.startsWith('°c', i) ||
-      codePart.startsWith('°F', i) ||
-      codePart.startsWith('°f', i)
-    ) {
-      pushUnit(codePart.slice(i, i + 2));
-      i += 2;
-      continue;
-    }
     if (ch === '°') {
+      if (
+        codePart.startsWith('°C', i) ||
+        codePart.startsWith('°c', i) ||
+        codePart.startsWith('°F', i) ||
+        codePart.startsWith('°f', i)
+      ) {
+        pushUnit(codePart.slice(i, i + 2));
+        i += 2;
+        continue;
+      }
       pushUnit('°');
       i += 1;
       continue;
     }
 
     // Multi-char operators
-    if (codePart.startsWith('<<', i) || codePart.startsWith('>>', i) || codePart.startsWith('**', i)) {
+    if (
+      MULTI_CHAR_OP_FIRST_CHARS.has(ch) &&
+      (codePart.startsWith('<<', i) || codePart.startsWith('>>', i) || codePart.startsWith('**', i))
+    ) {
       pushSpan('operator', codePart.slice(i, i + 2));
       i += 2;
       continue;

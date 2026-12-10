@@ -5,7 +5,6 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -62,6 +61,7 @@ import { SymbolToolbar, SymbolToolbarHandle } from './components/SymbolToolbar';
 import { UnitsMenu, UnitsMenuHandle } from './components/UnitsMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import { useWingLayout } from './hooks/useWingLayout';
 
 const HelpDialog = lazy(() =>
   import('./components/HelpDialog').then((m) => ({ default: m.HelpDialog }))
@@ -100,14 +100,8 @@ export interface AppProps {
 }
 
 const LIVE_TOUR_TAB_ID = 'tab-live-tour';
-const CHAR_WING_WIDTH = 240;
-const UNITS_WING_WIDTH = 268;
-const WING_GAP = 10;
-const LEFT_WING_SPAN = CHAR_WING_WIDTH + WING_GAP;
-const RIGHT_WING_SPAN = UNITS_WING_WIDTH + WING_GAP;
-const VIEWPORT_EDGE_MARGIN = 12;
 
-export const App = forwardRef<AppHandle, AppProps>(
+export const App = React.memo(forwardRef<AppHandle, AppProps>(
   ({ embeddedInSite = false, persistSession = true, onUserInteract, onCalcThemeChange }, ref) => {
     const [settings, setSettings] = useState<CalculatorSettings>(() =>
       persistSession ? loadSavedSettings() : { ...DEFAULT_SETTINGS }
@@ -128,23 +122,11 @@ export const App = forwardRef<AppHandle, AppProps>(
 
     const [isFlipped, setIsFlipped] = useState(false);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
+    const [hasOpenedHelp, setHasOpenedHelp] = useState(false);
     const [isTourHelpMode, setIsTourHelpMode] = useState(false);
     const [isCharOpen, setIsCharOpen] = useState(false);
     const [isUnitsOpen, setIsUnitsOpen] = useState(false);
     const [activeTrayPanel, setActiveTrayPanel] = useState<'char' | 'units'>('char');
-    const [viewportWidth, setViewportWidth] = useState<number>(() =>
-      typeof window !== 'undefined' ? window.innerWidth : 1200
-    );
-    const [cardWidth, setCardWidth] = useState<number>(490);
-    const [tauriWingState, setTauriWingState] = useState<{
-      appliedLeft: number;
-      appliedRight: number;
-      fits: boolean;
-    }>({
-      appliedLeft: 0,
-      appliedRight: 0,
-      fits: true,
-    });
     const [leftWingSlot, setLeftWingSlot] = useState<HTMLDivElement | null>(null);
     const [rightWingSlot, setRightWingSlot] = useState<HTMLDivElement | null>(null);
     const [bottomTraySlot, setBottomTraySlot] = useState<HTMLDivElement | null>(null);
@@ -155,6 +137,15 @@ export const App = forwardRef<AppHandle, AppProps>(
         ? window.matchMedia('(prefers-color-scheme: dark)').matches
         : false
     );
+
+    const tabsRef = useRef(tabs);
+    tabsRef.current = tabs;
+    const archivedTabsRef = useRef(archivedTabs);
+    archivedTabsRef.current = archivedTabs;
+    const activeTabIdRef = useRef(activeTabId);
+    activeTabIdRef.current = activeTabId;
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
 
     const isTauri = useMemo(
       () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window,
@@ -188,11 +179,24 @@ export const App = forwardRef<AppHandle, AppProps>(
     const toastTimerRef = useRef<number | null>(null);
     const tourTargetTabIdRef = useRef<string | null>(null);
     const stageRef = useRef<HTMLDivElement>(null);
+    const clusterRef = useRef<HTMLDivElement>(null);
     const perspectiveRef = useRef<HTMLDivElement>(null);
     const sheetRef = useRef<CalculatorSheetHandle>(null);
     const symbolToolbarRef = useRef<SymbolToolbarHandle>(null);
     const unitsMenuRef = useRef<UnitsMenuHandle>(null);
     const helpDialogRef = useRef<HelpDialogHandle>(null);
+    const pendingHelpFilterRef = useRef<{ query: string; categories?: HelpCategoryId[] } | null>(
+      null
+    );
+
+    const handleHelpDialogRef = useCallback((instance: HelpDialogHandle | null) => {
+      helpDialogRef.current = instance;
+      if (instance && pendingHelpFilterRef.current) {
+        const pending = pendingHelpFilterRef.current;
+        pendingHelpFilterRef.current = null;
+        instance.setDemoFilter(pending.query, pending.categories);
+      }
+    }, []);
 
     const showToast = useCallback((msg: string) => {
       setToastMessage(msg);
@@ -249,6 +253,7 @@ export const App = forwardRef<AppHandle, AppProps>(
 
     const pendingTabsPersistRef = useRef<CalculatorTab[] | null>(null);
     const tabsPersistTimerRef = useRef<number | null>(null);
+    const tabsMountedRef = useRef(false);
 
     const flushPendingTabsPersist = useCallback(() => {
       if (tabsPersistTimerRef.current !== null) {
@@ -268,6 +273,10 @@ export const App = forwardRef<AppHandle, AppProps>(
           window.clearTimeout(tabsPersistTimerRef.current);
           tabsPersistTimerRef.current = null;
         }
+        return;
+      }
+      if (!tabsMountedRef.current) {
+        tabsMountedRef.current = true;
         return;
       }
       pendingTabsPersistRef.current = tabs;
@@ -343,196 +352,21 @@ export const App = forwardRef<AppHandle, AppProps>(
       }
     }, [isTauri, getTauriInvoke]);
 
-    useEffect(() => {
-      if (typeof window === 'undefined' || isMacFixedCanvas) return;
-      let rafId: number | null = null;
-      const onResize = () => {
-        if (rafId !== null) return;
-        rafId = window.requestAnimationFrame(() => {
-          rafId = null;
-          setViewportWidth(window.innerWidth);
-        });
-      };
-      window.addEventListener('resize', onResize, { passive: true });
-      return () => {
-        window.removeEventListener('resize', onResize);
-        if (rafId !== null) window.cancelAnimationFrame(rafId);
-      };
-    }, [isMacFixedCanvas]);
-
-    useEffect(() => {
-      const el = perspectiveRef.current;
-      if (!el) return;
-      setCardWidth(el.clientWidth || 490);
-      if (typeof ResizeObserver === 'undefined') return;
-      let rafId: number | null = null;
-      const ro = new ResizeObserver(() => {
-        if (rafId !== null) return;
-        rafId = window.requestAnimationFrame(() => {
-          rafId = null;
-          setCardWidth(el.clientWidth || 490);
-        });
-      });
-      ro.observe(el);
-      return () => {
-        ro.disconnect();
-        if (rafId !== null) window.cancelAnimationFrame(rafId);
-      };
-    }, []);
-
     const wantChar = isCharOpen && !isFlipped;
     const wantUnits = isUnitsOpen && !isFlipped;
-    const reqTauriLeft = wantChar ? LEFT_WING_SPAN : 0;
-    const reqTauriRight = wantUnits ? RIGHT_WING_SPAN : 0;
 
-    const prevTauriWingsRef = useRef<{ left: number; right: number }>({ left: 0, right: 0 });
-    useLayoutEffect(() => {
-      if (!isTauri) return;
-      const leftWidth = reqTauriLeft;
-      const rightWidth = reqTauriRight;
-      const prevLeft = prevTauriWingsRef.current.left;
-      const prevRight = prevTauriWingsRef.current.right;
-      if (prevLeft === leftWidth && prevRight === rightWidth) {
-        return;
-      }
-      prevTauriWingsRef.current = { left: leftWidth, right: rightWidth };
-
-      let cancelled = false;
-      let raf1: number | null = null;
-      let raf2: number | null = null;
-
-      const dispatchSync = () => {
-        void (async () => {
-          try {
-            const invoke = await getTauriInvoke();
-            if (cancelled) return;
-            const res = await invoke<{ fits?: boolean } | null>('set_side_wings_layout', {
-              leftWidth,
-              rightWidth,
-            });
-            if (cancelled) return;
-            const fits = Boolean(res?.fits);
-            if (typeof window !== 'undefined') {
-              setViewportWidth(window.innerWidth);
-            }
-            setTauriWingState({
-              appliedLeft: fits ? leftWidth : 0,
-              appliedRight: fits ? rightWidth : 0,
-              fits,
-            });
-          } catch {
-            if (cancelled) return;
-            setTauriWingState({ appliedLeft: 0, appliedRight: 0, fits: false });
-          }
-        })();
-      };
-
-      const isOpeningWing = leftWidth > prevLeft || rightWidth > prevRight;
-      if (isMacFixedCanvas && isOpeningWing) {
-        raf1 = window.requestAnimationFrame(() => {
-          raf2 = window.requestAnimationFrame(() => {
-            if (!cancelled) dispatchSync();
-          });
-        });
-      } else {
-        dispatchSync();
-      }
-
-      return () => {
-        cancelled = true;
-        if (raf1 !== null) window.cancelAnimationFrame(raf1);
-        if (raf2 !== null) window.cancelAnimationFrame(raf2);
-      };
-    }, [isTauri, isMacFixedCanvas, reqTauriLeft, reqTauriRight, getTauriInvoke]);
-
-    const { charPlacement, unitsPlacement, wingShiftX, mountCharWing, mountUnitsWing } =
-      useMemo(() => {
-        if (isTauri) {
-          const isSyncingTauri =
-            reqTauriLeft !== tauriWingState.appliedLeft ||
-            reqTauriRight !== tauriWingState.appliedRight;
-          if (tauriWingState.fits || isSyncingTauri) {
-            return {
-              charPlacement: 'wing' as const,
-              unitsPlacement: 'wing' as const,
-              wingShiftX: 0,
-              mountCharWing: wantChar,
-              mountUnitsWing: wantUnits,
-            };
-          }
-          return {
-            charPlacement: 'tray' as const,
-            unitsPlacement: 'tray' as const,
-            wingShiftX: 0,
-            mountCharWing: false,
-            mountUnitsWing: false,
-          };
-        }
-
-        const needL = wantChar ? LEFT_WING_SPAN : 0;
-        const needR = wantUnits ? RIGHT_WING_SPAN : 0;
-        let cPlace: 'wing' | 'tray' = 'tray';
-        let uPlace: 'wing' | 'tray' = 'tray';
-
-        if (cardWidth + needL + needR + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth) {
-          cPlace = 'wing';
-          uPlace = 'wing';
-        } else if (wantChar && wantUnits) {
-          const charFitsAlone =
-            cardWidth + LEFT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
-          const unitsFitsAlone =
-            cardWidth + RIGHT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
-          if (activeTrayPanel === 'char' && charFitsAlone) {
-            cPlace = 'wing';
-            uPlace = 'tray';
-          } else if (activeTrayPanel === 'units' && unitsFitsAlone) {
-            cPlace = 'tray';
-            uPlace = 'wing';
-          } else if (charFitsAlone) {
-            cPlace = 'wing';
-            uPlace = 'tray';
-          } else if (unitsFitsAlone) {
-            cPlace = 'tray';
-            uPlace = 'wing';
-          }
-        }
-
-        const effL = wantChar && cPlace === 'wing' ? LEFT_WING_SPAN : 0;
-        const effR = wantUnits && uPlace === 'wing' ? RIGHT_WING_SPAN : 0;
-        const unshiftedLeft = (viewportWidth - cardWidth) / 2;
-        const minShift = VIEWPORT_EDGE_MARGIN + effL - unshiftedLeft;
-        const maxShift = unshiftedLeft - VIEWPORT_EDGE_MARGIN - effR;
-        const shiftX =
-          minShift <= maxShift ? Math.round(Math.min(Math.max(0, minShift), maxShift)) : 0;
-
-        return {
-          charPlacement: cPlace,
-          unitsPlacement: uPlace,
-          wingShiftX: shiftX,
-          mountCharWing: wantChar && cPlace === 'wing',
-          mountUnitsWing: wantUnits && uPlace === 'wing',
-        };
-      }, [
-        isTauri,
-        wantChar,
-        wantUnits,
-        reqTauriLeft,
-        reqTauriRight,
-        viewportWidth,
-        cardWidth,
-        tauriWingState,
-        activeTrayPanel,
-      ]);
-
-    useEffect(() => {
-      if (isTauri || !embeddedInSite) return;
-      const frame = stageRef.current?.parentElement;
-      if (!frame) return;
-      frame.style.setProperty('--wing-shift-x', `${wingShiftX}px`);
-      return () => {
-        frame.style.removeProperty('--wing-shift-x');
-      };
-    }, [isTauri, embeddedInSite, wingShiftX]);
+    const { charPlacement, unitsPlacement, mountCharWing, mountUnitsWing } = useWingLayout({
+      isTauri,
+      isMacFixedCanvas,
+      embeddedInSite,
+      wantChar,
+      wantUnits,
+      activeTrayPanel,
+      stageRef,
+      clusterRef,
+      perspectiveRef,
+      getTauriInvoke,
+    });
 
     const bothWantTray =
       wantChar && wantUnits && charPlacement === 'tray' && unitsPlacement === 'tray';
@@ -580,7 +414,9 @@ export const App = forwardRef<AppHandle, AppProps>(
       persistJson(ARCHIVED_TABS_KEY, archivedTabs);
     }, [archivedTabs, persistSession]);
 
+    const hasArchivedTabs = archivedTabs.length > 0;
     useEffect(() => {
+      if (!hasArchivedTabs) return;
       const prune = () =>
         setArchivedTabs((prev) => {
           const next = pruneExpiredArchives(prev, settings.archiveRetentionDays);
@@ -589,7 +425,7 @@ export const App = forwardRef<AppHandle, AppProps>(
       prune();
       const timer = window.setInterval(prune, 60_000);
       return () => window.clearInterval(timer);
-    }, [settings.archiveRetentionDays]);
+    }, [hasArchivedTabs, settings.archiveRetentionDays]);
 
     const fxStateRef = useRef(fxState);
     fxStateRef.current = fxState;
@@ -694,9 +530,10 @@ export const App = forwardRef<AppHandle, AppProps>(
 
     const updateActiveTabRows = useCallback(
       (newRows: SheetRow[], newNextAutoVarIndex?: number, pushHistory = true) => {
+        const currentActiveId = activeTabIdRef.current;
         setTabs((prevTabs) =>
           prevTabs.map((t) => {
-            if (t.id !== activeTab.id) return t;
+            if (t.id !== currentActiveId) return t;
             if (pushHistory) {
               const stack = undoStacksRef.current.get(t.id) ?? [];
               stack.push({ rows: t.rows, nextAutoVarIndex: t.nextAutoVarIndex });
@@ -706,7 +543,8 @@ export const App = forwardRef<AppHandle, AppProps>(
             }
             const safeRows =
               newRows.length > 0 ? newRows : [{ id: `row-${Date.now()}`, text: '' }];
-            const shortCode = t.shortCode ?? generateUniqueShortCode(prevTabs, archivedTabs);
+            const shortCode =
+              t.shortCode ?? generateUniqueShortCode(prevTabs, archivedTabsRef.current);
             return {
               ...t,
               shortCode,
@@ -717,47 +555,51 @@ export const App = forwardRef<AppHandle, AppProps>(
           })
         );
       },
-      [activeTab.id, archivedTabs]
+      []
     );
 
-    const applyHistorySnapshot = useCallback(
-      (snapshot: HistorySnapshot) => {
-        setTabs((prev) =>
-          prev.map((t) => {
-            if (t.id !== activeTab.id) return t;
-            const shortCode = t.shortCode ?? generateUniqueShortCode(prev, archivedTabs);
-            return {
-              ...t,
-              shortCode,
-              title: resolveTabTitle(snapshot.rows, shortCode, t.title, t.isCustomTitle),
-              rows: snapshot.rows,
-              nextAutoVarIndex: snapshot.nextAutoVarIndex,
-            };
-          })
-        );
-      },
-      [activeTab.id, archivedTabs]
-    );
+    const applyHistorySnapshot = useCallback((snapshot: HistorySnapshot) => {
+      const currentActiveId = activeTabIdRef.current;
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== currentActiveId) return t;
+          const shortCode = t.shortCode ?? generateUniqueShortCode(prev, archivedTabsRef.current);
+          return {
+            ...t,
+            shortCode,
+            title: resolveTabTitle(snapshot.rows, shortCode, t.title, t.isCustomTitle),
+            rows: snapshot.rows,
+            nextAutoVarIndex: snapshot.nextAutoVarIndex,
+          };
+        })
+      );
+    }, []);
 
     const handleUndo = useCallback(() => {
-      const stack = undoStacksRef.current.get(activeTab.id);
+      const currentTab =
+        tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? tabsRef.current[0];
+      if (!currentTab) return;
+      const stack = undoStacksRef.current.get(currentTab.id);
       if (!stack || stack.length === 0) return;
       const snapshot = stack.pop()!;
-      const redoStack = redoStacksRef.current.get(activeTab.id) ?? [];
-      redoStack.push({ rows: activeTab.rows, nextAutoVarIndex: activeTab.nextAutoVarIndex });
-      redoStacksRef.current.set(activeTab.id, redoStack);
+      const redoStack = redoStacksRef.current.get(currentTab.id) ?? [];
+      redoStack.push({ rows: currentTab.rows, nextAutoVarIndex: currentTab.nextAutoVarIndex });
+      redoStacksRef.current.set(currentTab.id, redoStack);
       applyHistorySnapshot(snapshot);
-    }, [activeTab, applyHistorySnapshot]);
+    }, [applyHistorySnapshot]);
 
     const handleRedo = useCallback(() => {
-      const redoStack = redoStacksRef.current.get(activeTab.id);
+      const currentTab =
+        tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? tabsRef.current[0];
+      if (!currentTab) return;
+      const redoStack = redoStacksRef.current.get(currentTab.id);
       if (!redoStack || redoStack.length === 0) return;
       const snapshot = redoStack.pop()!;
-      const stack = undoStacksRef.current.get(activeTab.id) ?? [];
-      stack.push({ rows: activeTab.rows, nextAutoVarIndex: activeTab.nextAutoVarIndex });
-      undoStacksRef.current.set(activeTab.id, stack);
+      const stack = undoStacksRef.current.get(currentTab.id) ?? [];
+      stack.push({ rows: currentTab.rows, nextAutoVarIndex: currentTab.nextAutoVarIndex });
+      undoStacksRef.current.set(currentTab.id, stack);
       applyHistorySnapshot(snapshot);
-    }, [activeTab, applyHistorySnapshot]);
+    }, [applyHistorySnapshot]);
 
     const focusFreshHeadingRow = useCallback(() => {
       requestAnimationFrame(() => {
@@ -766,12 +608,12 @@ export const App = forwardRef<AppHandle, AppProps>(
     }, []);
 
     const handleAddTab = useCallback(() => {
-      const newTab = createFreshSheetTab(tabs, archivedTabs);
+      const newTab = createFreshSheetTab(tabsRef.current, archivedTabsRef.current);
       setTabs((prev) => [...prev, newTab]);
       setActiveTabId(newTab.id);
       setIsFlipped(false);
       focusFreshHeadingRow();
-    }, [tabs, archivedTabs, focusFreshHeadingRow]);
+    }, [focusFreshHeadingRow]);
 
     const canCloseActiveTab = useMemo(
       () => tabs.length > 1 || isTabWorthArchiving(activeTab),
@@ -780,26 +622,31 @@ export const App = forwardRef<AppHandle, AppProps>(
 
     const handleCloseTab = useCallback(
       (tabId: string) => {
-        const targetTab = tabs.find((t) => t.id === tabId);
+        const currentTabs = tabsRef.current;
+        const currentArchived = archivedTabsRef.current;
+        const currentActiveId = activeTabIdRef.current;
+        const retentionDays = settingsRef.current.archiveRetentionDays;
+
+        const targetTab = currentTabs.find((t) => t.id === tabId);
         if (!targetTab) return;
         const worthArchiving = isTabWorthArchiving(targetTab);
-        if (tabs.length <= 1 && !worthArchiving) return;
+        if (currentTabs.length <= 1 && !worthArchiving) return;
 
-        let nextArchivedList = archivedTabs;
+        let nextArchivedList = currentArchived;
         if (worthArchiving) {
           const archived = createArchivedTab(targetTab);
           nextArchivedList = [
             archived,
-            ...pruneExpiredArchives(archivedTabs, settings.archiveRetentionDays),
+            ...pruneExpiredArchives(currentArchived, retentionDays),
           ];
           setArchivedTabs(nextArchivedList);
-          showToast(`Archived "${targetTab.title}" (${settings.archiveRetentionDays}d)`);
+          showToast(`Archived "${targetTab.title}" (${retentionDays}d)`);
         }
 
         undoStacksRef.current.delete(tabId);
         redoStacksRef.current.delete(tabId);
 
-        if (tabs.length <= 1) {
+        if (currentTabs.length <= 1) {
           const freshTab = createFreshSheetTab([], nextArchivedList);
           setTabs([freshTab]);
           setActiveTabId(freshTab.id);
@@ -807,36 +654,33 @@ export const App = forwardRef<AppHandle, AppProps>(
           return;
         }
 
-        const idx = tabs.findIndex((t) => t.id === tabId);
-        const filtered = tabs.filter((t) => t.id !== tabId);
+        const idx = currentTabs.findIndex((t) => t.id === tabId);
+        const filtered = currentTabs.filter((t) => t.id !== tabId);
         setTabs(filtered);
-        if (tabId === activeTabId) {
+        if (tabId === currentActiveId) {
           const fallback = filtered[Math.max(0, idx - 1)] ?? filtered[0];
           setActiveTabId(fallback.id);
         }
       },
-      [
-        tabs,
-        archivedTabs,
-        activeTabId,
-        settings.archiveRetentionDays,
-        showToast,
-        focusFreshHeadingRow,
-      ]
+      [showToast, focusFreshHeadingRow]
     );
 
     const handleRestoreArchivedTab = useCallback(
       (archiveId: string) => {
-        const entry = archivedTabs.find((a) => a.archiveId === archiveId);
+        const currentArchived = archivedTabsRef.current;
+        const currentTabs = tabsRef.current;
+        const entry = currentArchived.find((a) => a.archiveId === archiveId);
         if (!entry) return;
 
-        const remainingArchives = archivedTabs.filter((a) => a.archiveId !== archiveId);
-        const idTaken = tabs.some((t) => t.id === entry.tab.id);
+        const remainingArchives = currentArchived.filter((a) => a.archiveId !== archiveId);
+        const idTaken = currentTabs.some((t) => t.id === entry.tab.id);
         const codeTaken =
           !entry.tab.shortCode ||
-          tabs.some((t) => t.shortCode?.toLowerCase() === entry.tab.shortCode?.toLowerCase());
+          currentTabs.some(
+            (t) => t.shortCode?.toLowerCase() === entry.tab.shortCode?.toLowerCase()
+          );
         const shortCode = codeTaken
-          ? generateUniqueShortCode(tabs, remainingArchives)
+          ? generateUniqueShortCode(currentTabs, remainingArchives)
           : entry.tab.shortCode!;
 
         const restoredTab: CalculatorTab = {
@@ -862,42 +706,39 @@ export const App = forwardRef<AppHandle, AppProps>(
         setIsFlipped(false);
         showToast(`Restored "${restoredTab.title}"`);
       },
-      [archivedTabs, tabs, showToast]
+      [showToast]
     );
 
     const handleDeleteArchivedTab = useCallback((archiveId: string) => {
       setArchivedTabs((prev) => prev.filter((a) => a.archiveId !== archiveId));
     }, []);
 
-    const handleRenameTab = useCallback(
-      (tabId: string, newTitle: string) => {
-        const clean = newTitle.trim();
-        setTabs((prev) =>
-          prev.map((t) => {
-            if (t.id !== tabId) return t;
-            const shortCode = t.shortCode ?? generateUniqueShortCode(prev, archivedTabs);
-            if (clean.length === 0) {
-              return {
-                ...t,
-                shortCode,
-                isCustomTitle: false,
-                title: resolveTabTitle(t.rows, shortCode, undefined, false),
-              };
-            }
-            if (!t.isCustomTitle && clean === t.title) {
-              return { ...t, shortCode, isCustomTitle: false };
-            }
+    const handleRenameTab = useCallback((tabId: string, newTitle: string) => {
+      const clean = newTitle.trim();
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== tabId) return t;
+          const shortCode = t.shortCode ?? generateUniqueShortCode(prev, archivedTabsRef.current);
+          if (clean.length === 0) {
             return {
               ...t,
               shortCode,
-              isCustomTitle: true,
-              title: clean,
+              isCustomTitle: false,
+              title: resolveTabTitle(t.rows, shortCode, undefined, false),
             };
-          })
-        );
-      },
-      [archivedTabs]
-    );
+          }
+          if (!t.isCustomTitle && clean === t.title) {
+            return { ...t, shortCode, isCustomTitle: false };
+          }
+          return {
+            ...t,
+            shortCode,
+            isCustomTitle: true,
+            title: clean,
+          };
+        })
+      );
+    }, []);
 
     const handleInsertExample = useCallback(
       (example: string) => {
@@ -916,10 +757,13 @@ export const App = forwardRef<AppHandle, AppProps>(
         if (example === '/help') {
           setIsFlipped(false);
           setIsTourHelpMode(false);
+          setHasOpenedHelp(true);
           setIsHelpOpen(true);
           return;
         }
-        const rows = activeTab.rows;
+        const currentTab =
+          tabsRef.current.find((t) => t.id === activeTabIdRef.current) ?? tabsRef.current[0];
+        const rows = currentTab?.rows ?? [];
         const last = rows[rows.length - 1];
         const nextRows =
           last && last.text.trim().length === 0
@@ -936,7 +780,7 @@ export const App = forwardRef<AppHandle, AppProps>(
         updateActiveTabRows(nextRows, undefined, true);
         setIsFlipped(false);
       },
-      [activeTab.rows, updateActiveTabRows]
+      [updateActiveTabRows]
     );
 
     useImperativeHandle(
@@ -1044,14 +888,21 @@ export const App = forwardRef<AppHandle, AppProps>(
         },
         openHelpForTour: () => {
           setIsTourHelpMode(true);
+          setHasOpenedHelp(true);
           setIsHelpOpen(true);
         },
         setHelpFilterForTour: (query: string, categories?: HelpCategoryId[]) => {
-          helpDialogRef.current?.setDemoFilter(query, categories);
+          if (helpDialogRef.current) {
+            pendingHelpFilterRef.current = null;
+            helpDialogRef.current.setDemoFilter(query, categories);
+          } else {
+            pendingHelpFilterRef.current = { query, categories };
+          }
         },
         closeHelpForTour: () => {
           setIsHelpOpen(false);
           setIsTourHelpMode(false);
+          pendingHelpFilterRef.current = null;
           helpDialogRef.current?.setDemoFilter('', []);
         },
         setFlippedForTour: (flipped: boolean) => {
@@ -1128,6 +979,7 @@ export const App = forwardRef<AppHandle, AppProps>(
           e.preventDefault();
           onUserInteract?.();
           setIsTourHelpMode(false);
+          setHasOpenedHelp(true);
           setIsHelpOpen(true);
           return;
         }
@@ -1193,8 +1045,83 @@ export const App = forwardRef<AppHandle, AppProps>(
 
     const openManualHelp = useCallback(() => {
       setIsTourHelpMode(false);
+      setHasOpenedHelp(true);
       setIsHelpOpen(true);
     }, []);
+
+    const openSettings = useCallback(() => setIsFlipped(true), []);
+    const closeSettings = useCallback(() => setIsFlipped(false), []);
+    const handleChangeAnswerColRatio = useCallback(
+      (ratio: number) => handleUpdateSettings({ answerColRatio: ratio }),
+      [handleUpdateSettings]
+    );
+    const handleOpenCharPicker = useCallback(() => {
+      symbolToolbarRef.current?.openPicker();
+    }, []);
+    const handleOpenUnits = useCallback(() => {
+      unitsMenuRef.current?.open();
+    }, []);
+    const handleInsertSymbol = useCallback((sym: string) => {
+      sheetRef.current?.insertAtCursor(sym);
+    }, []);
+    const handleInsertUnit = useCallback((unitSym: string) => {
+      sheetRef.current?.insertAtCursor(unitSym, { padToken: true });
+    }, []);
+    const handleRestoreSheetFocus = useCallback(() => {
+      sheetRef.current?.focusCurrentCursor();
+    }, []);
+    const handleCheckForUpdates = useCallback(() => {
+      void checkForUpdates();
+    }, [checkForUpdates]);
+    const handleInstallUpdate = useCallback(() => {
+      void installUpdate();
+    }, [installUpdate]);
+    const handleOpenReleasePage = useCallback(() => {
+      void openReleasePage(updateAvailableVersion ?? appVersion);
+    }, [openReleasePage, updateAvailableVersion, appVersion]);
+    const handleManualRefreshRates = useCallback(() => {
+      void handleRefreshRates(true);
+    }, [handleRefreshRates]);
+
+    const unitsPortalTarget =
+      unitsPlacement === 'wing' ? (mountUnitsWing ? rightWingSlot : null) : bottomTraySlot;
+    const charPortalTarget =
+      charPlacement === 'wing' ? (mountCharWing ? leftWingSlot : null) : bottomTraySlot;
+
+    const afterCharSlot = useMemo(
+      () => (
+        <>
+          <UnitsMenu
+            ref={unitsMenuRef}
+            isOpen={displayUnitsOpen}
+            placement={unitsPlacement}
+            portalTarget={unitsPortalTarget}
+            onOpenChange={handleUnitsOpenChange}
+            onInsertUnit={handleInsertUnit}
+            onRestoreSheetFocus={handleRestoreSheetFocus}
+          />
+          <button
+            type="button"
+            className="sym-btn sym-more-btn"
+            data-tour-target="help-btn"
+            onClick={openManualHelp}
+            title="Syntax Reference (/help)"
+            aria-label="/help — Syntax Reference"
+          >
+            /help
+          </button>
+        </>
+      ),
+      [
+        displayUnitsOpen,
+        unitsPlacement,
+        unitsPortalTarget,
+        handleUnitsOpenChange,
+        handleInsertUnit,
+        handleRestoreSheetFocus,
+        openManualHelp,
+      ]
+    );
 
     return (
       <div
@@ -1216,14 +1143,7 @@ export const App = forwardRef<AppHandle, AppProps>(
         onPointerDownCapture={handleStageTrustedInteract}
         onKeyDownCapture={handleStageTrustedInteract}
       >
-        <div
-          className="calc-stage-cluster"
-          style={
-            !isTauri && !embeddedInSite && wingShiftX !== 0
-              ? ({ '--wing-shift-x': `${wingShiftX}px` } as React.CSSProperties)
-              : undefined
-          }
-        >
+        <div ref={clusterRef} className="calc-stage-cluster">
           <div
             ref={setLeftWingSlot}
             className={`calc-wing-host calc-wing-host-left${
@@ -1247,12 +1167,12 @@ export const App = forwardRef<AppHandle, AppProps>(
                   isTauri={isTauri}
                   updateAvailableVersion={updateAvailableVersion}
                   isInstallingUpdate={isInstallingUpdate}
-                  onReviewUpdate={() => setIsFlipped(true)}
+                  onReviewUpdate={openSettings}
                   onSelectTab={setActiveTabId}
                   onAddTab={handleAddTab}
                   onCloseTab={handleCloseTab}
                   onRenameTab={handleRenameTab}
-                  onFlipToSettings={() => setIsFlipped(true)}
+                  onFlipToSettings={openSettings}
                 />
 
                 <CalculatorSheet
@@ -1264,10 +1184,10 @@ export const App = forwardRef<AppHandle, AppProps>(
                   settings={settings}
                   tourTypingRowId={tourTypingRowId}
                   onUpdateRows={updateActiveTabRows}
-                  onChangeAnswerColRatio={(ratio) => handleUpdateSettings({ answerColRatio: ratio })}
+                  onChangeAnswerColRatio={handleChangeAnswerColRatio}
                   onOpenHelp={openManualHelp}
-                  onOpenCharPicker={() => symbolToolbarRef.current?.openPicker()}
-                  onOpenUnits={() => unitsMenuRef.current?.open()}
+                  onOpenCharPicker={handleOpenCharPicker}
+                  onOpenUnits={handleOpenUnits}
                   onNotify={showToast}
                 />
 
@@ -1281,47 +1201,11 @@ export const App = forwardRef<AppHandle, AppProps>(
                     ref={symbolToolbarRef}
                     isOpen={displayCharOpen}
                     placement={charPlacement}
-                    portalTarget={
-                      charPlacement === 'wing'
-                        ? mountCharWing
-                          ? leftWingSlot
-                          : null
-                        : bottomTraySlot
-                    }
+                    portalTarget={charPortalTarget}
                     onOpenChange={handleCharOpenChange}
-                    onInsertSymbol={(sym) => sheetRef.current?.insertAtCursor(sym)}
-                    onRestoreSheetFocus={() => sheetRef.current?.focusCurrentCursor()}
-                    afterCharSlot={
-                      <>
-                        <UnitsMenu
-                          ref={unitsMenuRef}
-                          isOpen={displayUnitsOpen}
-                          placement={unitsPlacement}
-                          portalTarget={
-                            unitsPlacement === 'wing'
-                              ? mountUnitsWing
-                                ? rightWingSlot
-                                : null
-                              : bottomTraySlot
-                          }
-                          onOpenChange={handleUnitsOpenChange}
-                          onInsertUnit={(unitSym) =>
-                            sheetRef.current?.insertAtCursor(unitSym, { padToken: true })
-                          }
-                          onRestoreSheetFocus={() => sheetRef.current?.focusCurrentCursor()}
-                        />
-                        <button
-                          type="button"
-                          className="sym-btn sym-more-btn"
-                          data-tour-target="help-btn"
-                          onClick={openManualHelp}
-                          title="Syntax Reference (/help)"
-                          aria-label="/help — Syntax Reference"
-                        >
-                          /help
-                        </button>
-                      </>
-                    }
+                    onInsertSymbol={handleInsertSymbol}
+                    onRestoreSheetFocus={handleRestoreSheetFocus}
+                    afterCharSlot={afterCharSlot}
                   />
 
                   <div className="footer-right">
@@ -1355,7 +1239,7 @@ export const App = forwardRef<AppHandle, AppProps>(
                 inert={!isFlipped}
               >
                 <SettingsBack
-                  isOpen={isFlipped}
+                  isVisible={isFlipped}
                   settings={settings}
                   fxState={fxState}
                   isRefreshingFx={isRefreshingFx}
@@ -1369,16 +1253,14 @@ export const App = forwardRef<AppHandle, AppProps>(
                   lastCheckedAt={lastCheckedAt}
                   canCheckForUpdates={canCheckForUpdates}
                   toastMessage={toastMessage}
-                  onCheckForUpdates={() => void checkForUpdates()}
-                  onInstallUpdate={() => void installUpdate()}
-                  onOpenReleasePage={() =>
-                    void openReleasePage(updateAvailableVersion ?? appVersion)
-                  }
+                  onCheckForUpdates={handleCheckForUpdates}
+                  onInstallUpdate={handleInstallUpdate}
+                  onOpenReleasePage={handleOpenReleasePage}
                   onUpdateSettings={handleUpdateSettings}
-                  onRefreshRates={() => void handleRefreshRates(true)}
+                  onRefreshRates={handleManualRefreshRates}
                   onRestoreArchivedTab={handleRestoreArchivedTab}
                   onDeleteArchivedTab={handleDeleteArchivedTab}
-                  onFlipBack={() => setIsFlipped(false)}
+                  onFlipBack={closeSettings}
                 />
               </aside>
             </div>
@@ -1387,19 +1269,16 @@ export const App = forwardRef<AppHandle, AppProps>(
               <div
                 className="calc-inline-scrim"
                 aria-hidden="true"
-                onClick={() => {
-                  setIsHelpOpen(false);
-                  setIsTourHelpMode(false);
-                }}
+                onClick={closeHelp}
               />
             )}
 
             {/* Inline tour demo stays inside the card (positioned against .calc-perspective). */}
-            {isTourHelpMode && isHelpOpen && (
+            {hasOpenedHelp && isTourHelpMode && (
               <Suspense fallback={null}>
                 <HelpDialog
                   key="inline"
-                  ref={helpDialogRef}
+                  ref={handleHelpDialogRef}
                   isOpen={isHelpOpen}
                   nonModalDemo={true}
                   onClose={closeHelp}
@@ -1419,11 +1298,11 @@ export const App = forwardRef<AppHandle, AppProps>(
 
         {/* Manual modal help lives OUTSIDE .calc-perspective: WebKit (Tauri) fails to paint
             top-layer <dialog> content inside a `perspective` 3D context (only ::backdrop shows). */}
-        {!isTourHelpMode && isHelpOpen && (
+        {hasOpenedHelp && !isTourHelpMode && (
           <Suspense fallback={null}>
             <HelpDialog
               key="modal"
-              ref={helpDialogRef}
+              ref={handleHelpDialogRef}
               isOpen={isHelpOpen}
               nonModalDemo={false}
               onClose={closeHelp}
@@ -1434,5 +1313,5 @@ export const App = forwardRef<AppHandle, AppProps>(
       </div>
     );
   }
-);
+));
 App.displayName = 'App';

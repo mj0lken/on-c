@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   ExchangeRatesState,
   FX_MIN_INTERVAL_MS,
+  getCurrencyInfo,
+  hydrateAllCurrencies,
   isAutoSyncDue,
+  isCurrencyHydrated,
   isWithinMinInterval,
   registerCurrencies,
   resolveCurrency,
@@ -53,5 +56,26 @@ describe('runtime-registered currencies', () => {
     for (const key of ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty']) {
       expect(resolveCurrency(key)).toBeNull();
     }
+  });
+
+  it('defers Intl currency metadata hydration until getCurrencyInfo or hydrateAllCurrencies is called', () => {
+    registerCurrencies(['BHD', 'KWD', 'OMR']);
+    // Bulk registration does not hydrate Intl metadata eagerly
+    expect(isCurrencyHydrated('BHD')).toBe(false);
+    expect(isCurrencyHydrated('KWD')).toBe(false);
+    expect(isCurrencyHydrated('OMR')).toBe(false);
+
+    // Single-code resolver hydrates only the requested code
+    const bhd = getCurrencyInfo('BHD');
+    expect(bhd?.code).toBe('BHD');
+    expect(bhd?.decimals).toBe(3);
+    expect(isCurrencyHydrated('BHD')).toBe(true);
+    expect(isCurrencyHydrated('KWD')).toBe(false);
+    expect(isCurrencyHydrated('OMR')).toBe(false);
+
+    // Bulk hydration resolves all remaining dynamic codes
+    hydrateAllCurrencies();
+    expect(isCurrencyHydrated('KWD')).toBe(true);
+    expect(isCurrencyHydrated('OMR')).toBe(true);
   });
 });

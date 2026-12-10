@@ -5,7 +5,7 @@ import {
   SheetRow,
   ThousandsSeparator,
 } from '../types';
-import { convertCurrency, CURRENCIES, resolveCurrency } from './currencies';
+import { convertCurrency, getCurrencyInfo, resolveCurrency } from './currencies';
 import { evaluateExpressionString, FutureReferenceError } from './parser';
 import { highlightLine, isCharCommand, isHelpCommand, isSeparatorLine, isUnitsCommand } from './tokenizer';
 import { resolveUnit, UNITS_BY_ID } from './units';
@@ -73,7 +73,7 @@ export function formatNumberRaw(
 
 function formatValueWithUnit(val: CalcValue, numStr: string, sign = ''): string {
   if (val.kind === 'currency' && val.currency) {
-    const info = CURRENCIES[val.currency];
+    const info = getCurrencyInfo(val.currency);
     if (!info) return `${sign}${numStr} ${val.currency}`;
     if (info.symbolPosition === 'prefix') return `${sign}${info.symbol}${numStr}`;
     if (info.symbolPosition === 'suffix') return `${sign}${numStr} ${info.symbol}`;
@@ -125,7 +125,7 @@ export function formatCalcValue(val: CalcValue, settings: CalculatorSettings): s
   }
 
   if (val.kind === 'currency' && val.currency) {
-    const info = CURRENCIES[val.currency];
+    const info = getCurrencyInfo(val.currency);
     const isInt = Math.abs(val.amount - Math.round(val.amount)) < 1e-9;
     const defaultDec = info?.decimals ?? 2;
     const maxDec = Math.max(defaultDec, settings.precision);
@@ -237,69 +237,62 @@ export function evaluateSheet(
   rates: Record<string, number>,
   now?: Date
 ): EvaluatedRow[] {
-  // Pre-collect row-defined variables (`autoVar` and `assignedVar`) with their first/last defining
-  // row indices so we can strictly block backward/forward references in O(1) per variable.
-  const firstDefRowByVar = new Map<string, number>();
-  const lastDefRowByVar = new Map<string, number>();
-  const registerRowVar = (name: string, rowIdx: number) => {
-    const key = name.toLowerCase();
-    if (!firstDefRowByVar.has(key)) {
-      firstDefRowByVar.set(key, rowIdx);
-    }
-    lastDefRowByVar.set(key, rowIdx);
-  };
+  // Pre-collect row-defined variables (`autoVar` and `assignedVar`) with their last defining
+  // row index so we can strictly block backward/forward references in O(1) per variable.
+  const lastDefRow = new Map<string, number>();
 
   for (let idx = 0; idx < rows.length; idx++) {
     const r = rows[idx];
     if (r.autoVar) {
-      registerRowVar(r.autoVar, idx);
+      lastDefRow.set(r.autoVar.toLowerCase(), idx);
     }
     const clean = stripInlineComment(r.text);
     const { assignedVar } = extractAssignmentOrLabel(clean);
     if (assignedVar) {
-      registerRowVar(assignedVar, idx);
+      lastDefRow.set(assignedVar.toLowerCase(), idx);
     }
   }
 
   const results: EvaluatedRow[] = [];
   const activeVars = new Map<string, CalcValue>();
   const knownHighlightVars = new Set<string>();
+  let knownVarsKey = '';
   const referencedAutoVars = new Set<string>();
   let runningAns: CalcValue | null = null;
   let lastOutputRowIdx = -1;
 
-  // Maintain `forbiddenFutureVars` incrementally in O(1) amortized per row:
+  // Maintain `forbiddenFutureVars` incrementally in O(1) per row:
   // a variable is forbidden at row `i` iff it is not yet in `activeVars` and its last definition is `>= i`.
-  const forbiddenFutureVars = new Set<string>(firstDefRowByVar.keys());
-  const varsEndingBeforeRow = new Map<number, string[]>();
-  for (const [varKey, lastIdx] of lastDefRowByVar.entries()) {
-    const expireRow = lastIdx + 1;
-    const list = varsEndingBeforeRow.get(expireRow);
-    if (list) {
-      list.push(varKey);
-    } else {
-      varsEndingBeforeRow.set(expireRow, [varKey]);
+  const forbiddenFutureVars = new Set<string>(lastDefRow.keys());
+
+  const expireRowVarIfLast = (name: string | undefined, rowIdx: number) => {
+    if (!name) return;
+    const key = name.toLowerCase();
+    if (lastDefRow.get(key) === rowIdx) {
+      forbiddenFutureVars.delete(key);
     }
-  }
+  };
+
+  const registerKnownHighlightVar = (name: string) => {
+    const lower = name.toLowerCase();
+    if (!knownHighlightVars.has(lower)) {
+      knownHighlightVars.add(lower);
+      knownVarsKey = knownVarsKey ? `${knownVarsKey},${lower}` : lower;
+    }
+  };
 
   // Maintain current contiguous block values incrementally in O(1) per row.
   let currentBlockValues: CalcValue[] = [];
   const getBlockValues = (): CalcValue[] => currentBlockValues;
 
   for (let i = 0; i < rows.length; i++) {
-    const expiredVars = varsEndingBeforeRow.get(i);
-    if (expiredVars) {
-      for (const varKey of expiredVars) {
-        forbiddenFutureVars.delete(varKey);
-      }
-    }
-
     const row = rows[i];
     const raw = row.text;
     const trimmed = raw.trim();
 
     if (trimmed.length === 0) {
       currentBlockValues = [];
+      expireRowVarIfLast(row.autoVar, i);
       results.push({
         rowId: row.id,
         lineIndex: i,
@@ -315,6 +308,7 @@ export function evaluateSheet(
 
     if (isSeparatorLine(raw)) {
       // Purely visual separator: does NOT alter `runningAns` or variables!
+      expireRowVarIfLast(row.autoVar, i);
       results.push({
         rowId: row.id,
         lineIndex: i,
@@ -323,12 +317,13 @@ export function evaluateSheet(
         formatted: null,
         autoVar: row.autoVar,
         isLatestAns: false,
-        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency),
+        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey),
       });
       continue;
     }
 
     if (isHelpCommand(raw) || isUnitsCommand(raw) || isCharCommand(raw)) {
+      expireRowVarIfLast(row.autoVar, i);
       results.push({
         rowId: row.id,
         lineIndex: i,
@@ -341,13 +336,14 @@ export function evaluateSheet(
             : 'Open Help ↵',
         autoVar: row.autoVar,
         isLatestAns: false,
-        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency),
+        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey),
       });
       continue;
     }
 
     if (trimmed.startsWith('#')) {
       currentBlockValues = [];
+      expireRowVarIfLast(row.autoVar, i);
       results.push({
         rowId: row.id,
         lineIndex: i,
@@ -356,12 +352,13 @@ export function evaluateSheet(
         formatted: null,
         autoVar: row.autoVar,
         isLatestAns: false,
-        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency),
+        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey),
       });
       continue;
     }
 
     if (trimmed.startsWith('//')) {
+      expireRowVarIfLast(row.autoVar, i);
       results.push({
         rowId: row.id,
         lineIndex: i,
@@ -370,7 +367,7 @@ export function evaluateSheet(
         formatted: null,
         autoVar: row.autoVar,
         isLatestAns: false,
-        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency),
+        highlights: highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey),
       });
       continue;
     }
@@ -446,23 +443,22 @@ export function evaluateSheet(
         const lowerAssigned = assignedVar.toLowerCase();
         activeVars.set(assignedVar, evaluated);
         activeVars.set(lowerAssigned, evaluated);
-        forbiddenFutureVars.delete(assignedVar);
         forbiddenFutureVars.delete(lowerAssigned);
-        knownHighlightVars.add(assignedVar);
-        knownHighlightVars.add(lowerAssigned);
+        registerKnownHighlightVar(assignedVar);
       }
       if (row.autoVar) {
         const lowerAuto = row.autoVar.toLowerCase();
         activeVars.set(row.autoVar, evaluated);
         activeVars.set(lowerAuto, evaluated);
-        forbiddenFutureVars.delete(row.autoVar);
         forbiddenFutureVars.delete(lowerAuto);
-        knownHighlightVars.add(row.autoVar);
-        knownHighlightVars.add(lowerAuto);
+        registerKnownHighlightVar(row.autoVar);
       }
     }
 
-    const highlights = highlightLine(raw, knownHighlightVars, settings.defaultCurrency);
+    expireRowVarIfLast(assignedVar, i);
+    expireRowVarIfLast(row.autoVar, i);
+
+    const highlights = highlightLine(raw, knownHighlightVars, settings.defaultCurrency, knownVarsKey);
 
     results.push({
       rowId: row.id,

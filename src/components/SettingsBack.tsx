@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AngleUnit,
   ArchivedTab,
@@ -14,7 +14,7 @@ import { getArchiveStatusInfo } from '../engine/archive';
 import { formatCheckedAgo, UpdateCheckResult } from '../hooks/useAppUpdater';
 
 interface SettingsBackProps {
-  isOpen?: boolean;
+  isVisible?: boolean;
   settings: CalculatorSettings;
   fxState: ExchangeRatesState;
   isRefreshingFx: boolean;
@@ -39,6 +39,63 @@ interface SettingsBackProps {
 }
 
 
+export interface SettingsClockTickOptions {
+  isVisible: boolean;
+  lastCheckedAt: number | null;
+  onTick: (now: number) => void;
+  doc?: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;
+  setIntervalFn?: (cb: () => void, ms: number) => number;
+  clearIntervalFn?: (id: number) => void;
+  nowFn?: () => number;
+}
+
+/**
+ * Runs the 60-second `nowTick` interval only when Settings is visible, a last-checked
+ * timestamp exists, and the document is visible. Refreshes immediately on open or
+ * when returning to `visibilityState === 'visible'`.
+ */
+export function subscribeSettingsClockTick({
+  isVisible,
+  lastCheckedAt,
+  onTick,
+  doc = typeof document !== 'undefined' ? document : undefined,
+  setIntervalFn = (cb, ms) => window.setInterval(cb, ms),
+  clearIntervalFn = (id) => window.clearInterval(id),
+  nowFn = () => Date.now(),
+}: SettingsClockTickOptions): () => void {
+  if (!isVisible || !lastCheckedAt || !doc) {
+    return () => {};
+  }
+
+  let intervalId: number | null = null;
+
+  const stop = () => {
+    if (intervalId !== null) {
+      clearIntervalFn(intervalId);
+      intervalId = null;
+    }
+  };
+
+  const sync = () => {
+    if (doc.visibilityState === 'visible') {
+      onTick(nowFn());
+      if (intervalId === null) {
+        intervalId = setIntervalFn(() => onTick(nowFn()), 60_000);
+      }
+    } else {
+      stop();
+    }
+  };
+
+  sync();
+  doc.addEventListener('visibilitychange', sync);
+
+  return () => {
+    doc.removeEventListener('visibilitychange', sync);
+    stop();
+  };
+}
+
 const FONT_SIZE_OPTIONS: Array<{ value: FontSizeOption; label: string; px: string }> = [
   { value: 'sm', label: 'S', px: '12.5px' },
   { value: 'md', label: 'M', px: '14px' },
@@ -46,7 +103,7 @@ const FONT_SIZE_OPTIONS: Array<{ value: FontSizeOption; label: string; px: strin
 ];
 
 const SettingsBackInner: React.FC<SettingsBackProps> = ({
-  isOpen = true,
+  isVisible = true,
   settings,
   fxState,
   isRefreshingFx,
@@ -84,11 +141,12 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isOpen || !lastCheckedAt) return;
-    setNowTick(Date.now());
-    const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
-    return () => window.clearInterval(id);
-  }, [isOpen, lastCheckedAt]);
+    return subscribeSettingsClockTick({
+      isVisible,
+      lastCheckedAt,
+      onTick: setNowTick,
+    });
+  }, [isVisible, lastCheckedAt]);
 
   const checkedAgoText = formatCheckedAgo(lastCheckedAt, nowTick);
 
@@ -103,12 +161,23 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
   const isFlatFont = settings.fontDepth === false;
   const isMenuBarIconVisible = settings.showMenuBarIcon !== false;
 
-  const activeArchives = archivedTabs
-    .map((entry) => ({
-      entry,
-      status: getArchiveStatusInfo(entry, settings.archiveRetentionDays),
-    }))
-    .filter(({ status }) => !status.isExpired);
+  const handleCurrencyChange = useCallback(
+    (code: string) => onUpdateSettings({ defaultCurrency: code }),
+    [onUpdateSettings]
+  );
+
+  const activeArchives = useMemo(
+    () =>
+      !isVisible
+        ? []
+        : archivedTabs
+            .map((entry) => ({
+              entry,
+              status: getArchiveStatusInfo(entry, settings.archiveRetentionDays),
+            }))
+            .filter(({ status }) => !status.isExpired),
+    [isVisible, archivedTabs, settings.archiveRetentionDays]
+  );
 
   return (
     <div className="settings-back-panel">
@@ -206,7 +275,7 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
             <CurrencyBrowser
               id="currency-browser"
               value={settings.defaultCurrency}
-              onChange={(code) => onUpdateSettings({ defaultCurrency: code })}
+              onChange={handleCurrencyChange}
             />
             <button
               type="button"
@@ -530,9 +599,9 @@ const SettingsBackInner: React.FC<SettingsBackProps> = ({
 
 export const SettingsBack = React.memo(SettingsBackInner, (prev, next) => {
   // While flipped away on the hidden 3D back face, skip re-renders on every sheet keystroke.
-  if (!prev.isOpen && !next.isOpen) return true;
+  if (!prev.isVisible && !next.isVisible) return true;
   return (
-    prev.isOpen === next.isOpen &&
+    prev.isVisible === next.isVisible &&
     prev.settings === next.settings &&
     prev.fxState === next.fxState &&
     prev.isRefreshingFx === next.isRefreshingFx &&
@@ -545,6 +614,14 @@ export const SettingsBack = React.memo(SettingsBackInner, (prev, next) => {
     prev.lastCheckResult === next.lastCheckResult &&
     prev.lastCheckedAt === next.lastCheckedAt &&
     prev.canCheckForUpdates === next.canCheckForUpdates &&
-    prev.toastMessage === next.toastMessage
+    prev.toastMessage === next.toastMessage &&
+    prev.onCheckForUpdates === next.onCheckForUpdates &&
+    prev.onInstallUpdate === next.onInstallUpdate &&
+    prev.onOpenReleasePage === next.onOpenReleasePage &&
+    prev.onUpdateSettings === next.onUpdateSettings &&
+    prev.onRefreshRates === next.onRefreshRates &&
+    prev.onRestoreArchivedTab === next.onRestoreArchivedTab &&
+    prev.onDeleteArchivedTab === next.onDeleteArchivedTab &&
+    prev.onFlipBack === next.onFlipBack
   );
 });

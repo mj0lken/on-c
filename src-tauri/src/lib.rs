@@ -40,35 +40,43 @@ fn sanitize_export_parts(filename: &str) -> (String, &'static str) {
     (stem, ext)
 }
 
+fn save_export_file_to_dir(
+    target_dir: &Path,
+    display_prefix: &str,
+    filename: &str,
+    content: &str,
+) -> Result<String, String> {
+    let (stem, ext) = sanitize_export_parts(filename);
+    let safe_name = format!("{stem}.{ext}");
+
+    let mut candidate = target_dir.join(&safe_name);
+    let mut counter = 2u32;
+    while candidate.exists() && counter < 1000 {
+        candidate = target_dir.join(format!("{stem} ({counter}).{ext}"));
+        counter += 1;
+    }
+
+    fs::write(&candidate, content.as_bytes()).map_err(|e| format!("Export failed: {e}"))?;
+
+    let final_name = candidate
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&safe_name);
+    Ok(format!("{display_prefix}/{final_name}"))
+}
+
 #[tauri::command]
 async fn save_export_file(filename: String, content: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (stem, ext) = sanitize_export_parts(&filename);
-        let safe_name = format!("{stem}.{ext}");
-
         let home =
             std::env::var("HOME").map_err(|_| "Could not resolve HOME directory".to_string())?;
         let downloads_dir = PathBuf::from(&home).join("Downloads");
-        let target_dir = if downloads_dir.is_dir() {
-            downloads_dir
+        let (target_dir, display_prefix) = if downloads_dir.is_dir() {
+            (downloads_dir, "~/Downloads")
         } else {
-            PathBuf::from(&home)
+            (PathBuf::from(&home), "~")
         };
-
-        let mut candidate = target_dir.join(&safe_name);
-        let mut counter = 2u32;
-        while candidate.exists() && counter < 1000 {
-            candidate = target_dir.join(format!("{stem} ({counter}).{ext}"));
-            counter += 1;
-        }
-
-        fs::write(&candidate, content.as_bytes()).map_err(|e| format!("Export failed: {e}"))?;
-
-        let final_name = candidate
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&safe_name);
-        Ok(format!("~/Downloads/{final_name}"))
+        save_export_file_to_dir(&target_dir, display_prefix, &filename, &content)
     })
     .await
     .map_err(|e| format!("Export task failed: {e}"))?
@@ -126,7 +134,26 @@ fn build_tray_icon_image() -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, TRAY_ICON_WIDTH, TRAY_ICON_HEIGHT)
 }
 
-struct MenuBarState(AtomicBool);
+struct MenuBarState {
+    visible: AtomicBool,
+    tray_visible: AtomicBool,
+}
+
+fn is_menu_bar_already_synced(
+    state_visible: bool,
+    tray_exists: bool,
+    tray_visible: bool,
+    target_visible: bool,
+) -> bool {
+    if state_visible != target_visible {
+        return false;
+    }
+    if target_visible {
+        tray_exists && tray_visible
+    } else {
+        !tray_exists || !tray_visible
+    }
+}
 
 const MIN_SHEET_WIDTH_LOGICAL: f64 = 380.0;
 const MIN_SHEET_HEIGHT_LOGICAL: f64 = 420.0;
@@ -529,13 +556,11 @@ fn read_menu_bar_pref(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
-fn write_menu_bar_pref(app: &AppHandle, visible: bool) {
-    if let Some(path) = menu_bar_pref_path(app) {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::write(path, if visible { "1" } else { "0" });
+fn write_menu_bar_pref_at(path: &Path, visible: bool) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
     }
+    let _ = fs::write(path, if visible { "1" } else { "0" });
 }
 
 fn open_main_window(app: &AppHandle) {
@@ -581,20 +606,35 @@ async fn set_menu_bar_icon_visible(
     state: State<'_, MenuBarState>,
     visible: bool,
 ) -> Result<(), String> {
-    state.0.store(visible, Ordering::SeqCst);
-    write_menu_bar_pref(&app, visible);
+    let tray_opt = app.tray_by_id(TRAY_ID);
+    let state_vis = state.visible.load(Ordering::SeqCst);
+    let tray_vis = state.tray_visible.load(Ordering::SeqCst);
+    if is_menu_bar_already_synced(state_vis, tray_opt.is_some(), tray_vis, visible) {
+        return Ok(());
+    }
 
     if visible {
-        if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Some(tray) = tray_opt {
             tray.set_visible(true)
                 .map_err(|e| format!("Failed to show menu bar icon: {e}"))?;
         } else {
             ensure_tray_icon(&app)
                 .map_err(|e| format!("Failed to create menu bar icon: {e}"))?;
         }
-    } else if let Some(tray) = app.tray_by_id(TRAY_ID) {
+    } else if let Some(tray) = tray_opt {
         tray.set_visible(false)
             .map_err(|e| format!("Failed to hide menu bar icon: {e}"))?;
+    }
+
+    state.tray_visible.store(visible, Ordering::SeqCst);
+    state.visible.store(visible, Ordering::SeqCst);
+
+    if let Some(pref_path) = menu_bar_pref_path(&app) {
+        tauri::async_runtime::spawn_blocking(move || {
+            write_menu_bar_pref_at(&pref_path, visible);
+        })
+        .await
+        .map_err(|e| format!("Failed to persist menu bar preference: {e}"))?;
     }
 
     Ok(())
@@ -641,7 +681,10 @@ pub fn run() {
     let app = builder
         .setup(|app| {
             let initial_visible = read_menu_bar_pref(app.handle());
-            app.manage(MenuBarState(AtomicBool::new(initial_visible)));
+            app.manage(MenuBarState {
+                visible: AtomicBool::new(initial_visible),
+                tray_visible: AtomicBool::new(initial_visible),
+            });
             app.manage(SideWingsState::default());
             if initial_visible {
                 ensure_tray_icon(app.handle())?;
@@ -659,7 +702,7 @@ pub fn run() {
                         let keep_in_menu_bar = window
                             .app_handle()
                             .state::<MenuBarState>()
-                            .0
+                            .visible
                             .load(Ordering::SeqCst);
                         if keep_in_menu_bar {
                             api.prevent_close();
@@ -731,7 +774,8 @@ mod tests {
     use super::{
         RELEASES_LATEST_URL, TRAY_ICON_ALPHA, TRAY_ICON_HEIGHT, TRAY_ICON_WIDTH,
         WingWindowMetrics, WingWindowTracker, build_release_page_url, build_tray_icon_image,
-        compute_wing_window_frame, parse_menu_bar_pref, sanitize_export_parts,
+        compute_wing_window_frame, is_menu_bar_already_synced, parse_menu_bar_pref,
+        sanitize_export_parts, save_export_file_to_dir, write_menu_bar_pref_at,
     };
 
     #[test]
@@ -940,5 +984,71 @@ mod tests {
             ("autorun".to_string(), "md")
         );
         assert_eq!(sanitize_export_parts(".."), ("onc-sheet".to_string(), "md"));
+    }
+
+    #[test]
+    fn save_export_file_writes_async_dedupes_and_sanitizes() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "onc-export-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).expect("create temp dir");
+
+        let dir_for_first = tmp_dir.clone();
+        let first = tauri::async_runtime::block_on(async move {
+            tauri::async_runtime::spawn_blocking(move || {
+                save_export_file_to_dir(&dir_for_first, "~/Downloads", "../budget.csv", "a,b\n1,2")
+            })
+            .await
+            .expect("join first export")
+        })
+        .expect("first export succeeds");
+        assert_eq!(first, "~/Downloads/budget.csv");
+        assert_eq!(
+            std::fs::read_to_string(tmp_dir.join("budget.csv")).expect("read first"),
+            "a,b\n1,2"
+        );
+
+        let dir_for_second = tmp_dir.clone();
+        let second = tauri::async_runtime::block_on(async move {
+            tauri::async_runtime::spawn_blocking(move || {
+                save_export_file_to_dir(&dir_for_second, "~/Downloads", "budget.csv", "second")
+            })
+            .await
+            .expect("join second export")
+        })
+        .expect("second export succeeds");
+        assert_eq!(second, "~/Downloads/budget (2).csv");
+        assert_eq!(
+            std::fs::read_to_string(tmp_dir.join("budget (2).csv")).expect("read second"),
+            "second"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn menu_bar_sync_check_is_idempotent_and_pref_writer_persists_state() {
+        assert!(is_menu_bar_already_synced(true, true, true, true));
+        assert!(is_menu_bar_already_synced(false, false, false, false));
+        assert!(is_menu_bar_already_synced(false, true, false, false));
+
+        assert!(!is_menu_bar_already_synced(true, false, false, true));
+        assert!(!is_menu_bar_already_synced(true, true, false, true));
+        assert!(!is_menu_bar_already_synced(true, true, true, false));
+        assert!(!is_menu_bar_already_synced(false, true, true, false));
+
+        let pref_path = std::env::temp_dir()
+            .join(format!("onc-pref-test-{}", std::process::id()))
+            .join("menu-bar-icon.txt");
+        let _ = std::fs::remove_file(&pref_path);
+        write_menu_bar_pref_at(&pref_path, false);
+        assert_eq!(std::fs::read_to_string(&pref_path).expect("read off"), "0");
+        write_menu_bar_pref_at(&pref_path, true);
+        assert_eq!(std::fs::read_to_string(&pref_path).expect("read on"), "1");
+        if let Some(parent) = pref_path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
     }
 }

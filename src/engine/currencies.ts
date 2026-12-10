@@ -172,10 +172,20 @@ export function resolveCurrency(token: string, defaultCurrency = 'USD'): string 
 
 /** ISO codes added at runtime from the FX feed (not in the curated CURRENCIES table). */
 const DYNAMIC_CODES = new Set<string>();
-const PENDING_ENRICHMENT = new Set<string>();
-let enrichmentScheduled = false;
+const UNHYDRATED_CODES = new Set<string>();
+let cachedDisplayNames: Intl.DisplayNames | null | undefined;
 
-function enrichCurrencyMetadata(code: string, names: Intl.DisplayNames | null): void {
+function getCurrencyDisplayNames(): Intl.DisplayNames | null {
+  if (cachedDisplayNames !== undefined) return cachedDisplayNames;
+  try {
+    cachedDisplayNames = new Intl.DisplayNames(['en'], { type: 'currency' });
+  } catch {
+    cachedDisplayNames = null;
+  }
+  return cachedDisplayNames;
+}
+
+function enrichCurrencyMetadata(code: string): void {
   const info = CURRENCIES[code];
   if (!info) return;
   let symbol = code;
@@ -194,42 +204,40 @@ function enrichCurrencyMetadata(code: string, names: Intl.DisplayNames | null): 
   } catch {
     // Unknown to Intl: keep code as symbol
   }
-  const name = names?.of(code);
+  const name = getCurrencyDisplayNames()?.of(code);
   info.symbol = symbol;
   info.symbolPosition = symbol === code ? 'code' : 'prefix';
   info.name = name && name !== code ? name : code;
   info.decimals = decimals;
+  UNHYDRATED_CODES.delete(code);
 }
 
-/** Synchronously enriches any dynamic currencies still awaiting Intl display metadata. */
-export function flushCurrencyMetadataEnrichment(): void {
-  if (PENDING_ENRICHMENT.size === 0) return;
-  let names: Intl.DisplayNames | null = null;
-  try {
-    names = new Intl.DisplayNames(['en'], { type: 'currency' });
-  } catch {
-    names = null;
+/** Lazily resolves Intl metadata for a single currency code on first formatting/display access. */
+export function getCurrencyInfo(code: string): CurrencyInfo | undefined {
+  const upper = code.toUpperCase();
+  if (!Object.hasOwn(CURRENCIES, upper)) return undefined;
+  if (UNHYDRATED_CODES.has(upper)) {
+    enrichCurrencyMetadata(upper);
   }
-  for (const code of PENDING_ENRICHMENT) {
-    enrichCurrencyMetadata(code, names);
-  }
-  PENDING_ENRICHMENT.clear();
-  enrichmentScheduled = false;
+  return CURRENCIES[upper];
 }
 
-function scheduleCurrencyMetadataEnrichment(): void {
-  if (enrichmentScheduled || PENDING_ENRICHMENT.size === 0) return;
-  enrichmentScheduled = true;
-  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-    (
-      window as Window & {
-        requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
-      }
-    ).requestIdleCallback(() => flushCurrencyMetadataEnrichment(), { timeout: 1500 });
-  } else {
-    setTimeout(() => flushCurrencyMetadataEnrichment(), 0);
-  }
+/** Returns true if a registered currency has already had its Intl metadata resolved. */
+export function isCurrencyHydrated(code: string): boolean {
+  const upper = code.toUpperCase();
+  return Object.hasOwn(CURRENCIES, upper) && !UNHYDRATED_CODES.has(upper);
 }
+
+/** Synchronously hydrates Intl display metadata for all dynamic currencies (called when pickers open). */
+export function hydrateAllCurrencies(): void {
+  if (UNHYDRATED_CODES.size === 0) return;
+  for (const code of Array.from(UNHYDRATED_CODES)) {
+    enrichCurrencyMetadata(code);
+  }
+  UNHYDRATED_CODES.clear();
+}
+
+export const flushCurrencyMetadataEnrichment = hydrateAllCurrencies;
 
 export function isDynamicCurrency(token: string): boolean {
   const upper = token.toUpperCase();
@@ -237,9 +245,8 @@ export function isDynamicCurrency(token: string): boolean {
 }
 
 /** Adds every ISO code returned by the FX feed so all currencies are usable immediately,
- *  deferring expensive Intl.DisplayNames / Intl.NumberFormat metadata enrichment off the main startup path. */
+ *  without invoking Intl.DisplayNames or Intl.NumberFormat until needed. */
 export function registerCurrencies(codes: Iterable<string>): void {
-  let added = false;
   for (const code of codes) {
     if (!/^[A-Z]{3}$/.test(code) || Object.hasOwn(CURRENCIES, code)) continue;
     CURRENCIES[code] = {
@@ -251,11 +258,7 @@ export function registerCurrencies(codes: Iterable<string>): void {
       fallbackPerUsd: 1,
     };
     DYNAMIC_CODES.add(code);
-    PENDING_ENRICHMENT.add(code);
-    added = true;
-  }
-  if (added) {
-    scheduleCurrencyMetadataEnrichment();
+    UNHYDRATED_CODES.add(code);
   }
 }
 

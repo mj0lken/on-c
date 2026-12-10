@@ -1,5 +1,5 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CURRENCIES, CurrencyInfo, flushCurrencyMetadataEnrichment } from '../engine/currencies';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { CURRENCIES, CurrencyInfo, getCurrencyInfo, hydrateAllCurrencies } from '../engine/currencies';
 
 /** Group 1: the big ones, with SEK at the bottom. */
 const MAJOR_CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'CNY', 'CHF', 'CAD', 'AUD', 'SEK'];
@@ -48,27 +48,32 @@ interface CurrencyBrowserProps {
 }
 
 /** Searchable selector for the default output currency. */
-export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onChange }) => {
+const CurrencyBrowserInner: React.FC<CurrencyBrowserProps> = ({ id, value, onChange }) => {
   const uid = useId().replace(/:/g, '');
   const popoverId = `currency-browser-${uid}`;
   const btnRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
+  const [isPopoverOpen, setIsPopoverOpen] = useState(false);
 
-  // CURRENCIES grows at runtime when the FX feed registers new codes; recompute on open.
+  // CURRENCIES grows at runtime when the FX feed registers new codes; recompute only while open.
   const [catalogVersion, setCatalogVersion] = useState(0);
-  const sorted = useMemo(getSortedCurrencies, [catalogVersion]);
+  const sorted = useMemo(
+    () => (isPopoverOpen ? getSortedCurrencies() : []),
+    [isPopoverOpen, catalogVersion]
+  );
 
   const filtered = useMemo(() => {
+    if (!isPopoverOpen) return [];
     const q = query.trim().toLowerCase();
     if (!q) return sorted;
     const terms = q.split(/\s+/);
     return sorted.filter((c) => terms.every((term) => c.searchText.includes(term)));
-  }, [query, sorted]);
+  }, [isPopoverOpen, query, sorted]);
 
   const selectedCode = value.toUpperCase();
-  const activeCurrency = CURRENCIES[selectedCode];
+  const activeCurrency = getCurrencyInfo(selectedCode);
   const triggerLabel = activeCurrency
     ? activeCurrency.symbol !== activeCurrency.code
       ? `${activeCurrency.code} (${activeCurrency.symbol})`
@@ -90,18 +95,13 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onC
     const btn = btnRef.current;
     if (!pop || !btn) return;
     const handleToggle = (ev: Event) => {
-      if ((ev as ToggleEvent).newState !== 'open') return;
-      flushCurrencyMetadataEnrichment();
-      setQuery('');
-      setCatalogVersion((v) => v + 1);
-      if (!CSS.supports('position-area', 'block-start')) {
-        const t = btn.getBoundingClientRect();
-        const m = pop.getBoundingClientRect();
-        const fitsBelow = t.bottom + m.height + 6 <= window.innerHeight - 8;
-        pop.style.top = `${fitsBelow ? t.bottom + 6 : Math.max(8, t.top - m.height - 6)}px`;
-        pop.style.left = `${Math.max(10, Math.min(t.right - m.width, window.innerWidth - m.width - 10))}px`;
+      const openNow = (ev as ToggleEvent).newState === 'open';
+      if (openNow) {
+        hydrateAllCurrencies();
+        setQuery('');
+        setCatalogVersion((v) => v + 1);
       }
-      requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
+      setIsPopoverOpen(openNow);
     };
     const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
@@ -122,6 +122,22 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onC
       pop.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!isPopoverOpen) return;
+    const pop = popoverRef.current;
+    const btn = btnRef.current;
+    if (!pop || !btn) return;
+    if (!CSS.supports('position-area', 'block-start')) {
+      const t = btn.getBoundingClientRect();
+      const m = pop.getBoundingClientRect();
+      const fitsBelow = t.bottom + m.height + 6 <= window.innerHeight - 8;
+      pop.style.top = `${fitsBelow ? t.bottom + 6 : Math.max(8, t.top - m.height - 6)}px`;
+      pop.style.left = `${Math.max(10, Math.min(t.right - m.width, window.innerWidth - m.width - 10))}px`;
+    }
+    const raf = requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(raf);
+  }, [isPopoverOpen]);
 
   return (
     <>
@@ -166,7 +182,7 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onC
           />
         </search>
         <ul className="symbol-list" aria-label="Supported currencies" tabIndex={0}>
-          {filtered.length === 0 ? (
+          {!isPopoverOpen ? null : filtered.length === 0 ? (
             <li className="symbol-empty">No matching currency</li>
           ) : (
             filtered.map((c) => {
@@ -212,3 +228,5 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onC
     </>
   );
 };
+
+export const CurrencyBrowser = React.memo(CurrencyBrowserInner);

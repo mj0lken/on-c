@@ -21,6 +21,7 @@ interface ActiveDrag {
   rectWidth: number;
   grabOffsetX: number;
   latestRatio: number;
+  rafId: number | null;
   cleanup: () => void;
 }
 
@@ -147,10 +148,22 @@ export function useColumnDivider({
         const nextDividerX = ev.clientX + drag.grabOffsetX;
         const nextRatio = clampAnswerColRatio((drag.rectRight - nextDividerX) / drag.rectWidth);
         drag.latestRatio = nextRatio;
-        setDragRatio(nextRatio);
+        if (drag.rafId === null) {
+          drag.rafId = window.requestAnimationFrame(() => {
+            const active = activeDragRef.current;
+            if (!active) return;
+            active.rafId = null;
+            setDragRatio(active.latestRatio);
+          });
+        }
       };
 
       const cleanup = () => {
+        const drag = activeDragRef.current;
+        if (drag && drag.rafId !== null) {
+          window.cancelAnimationFrame(drag.rafId);
+          drag.rafId = null;
+        }
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
@@ -166,6 +179,10 @@ export function useColumnDivider({
       const onUp = (ev: PointerEvent) => {
         const drag = activeDragRef.current;
         if (!drag) return;
+        if (drag.rafId !== null) {
+          window.cancelAnimationFrame(drag.rafId);
+          drag.rafId = null;
+        }
         activeDragRef.current = null;
         cleanup();
         setIsDragging(false);
@@ -193,6 +210,7 @@ export function useColumnDivider({
         rectWidth: rect.width,
         grabOffsetX,
         latestRatio: liveRatio,
+        rafId: null,
         cleanup,
       };
       setIsDragging(true);

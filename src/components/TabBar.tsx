@@ -18,7 +18,7 @@ interface TabBarProps {
   onFlipToSettings: () => void;
 }
 
-export const TabBar: React.FC<TabBarProps> = React.memo(({
+const TabBarInner: React.FC<TabBarProps> = ({
   tabs,
   activeTabId,
   canCloseActiveTab,
@@ -372,4 +372,32 @@ export const TabBar: React.FC<TabBarProps> = React.memo(({
       </div>
     </header>
   );
+};
+
+export const TabBar = React.memo(TabBarInner, (prev, next) => {
+  if (
+    prev.activeTabId !== next.activeTabId ||
+    prev.canCloseActiveTab !== next.canCloseActiveTab ||
+    prev.isTabWorthArchiving !== next.isTabWorthArchiving ||
+    prev.isTauri !== next.isTauri ||
+    prev.updateAvailableVersion !== next.updateAvailableVersion ||
+    prev.isInstallingUpdate !== next.isInstallingUpdate ||
+    prev.onReviewUpdate !== next.onReviewUpdate ||
+    prev.onSelectTab !== next.onSelectTab ||
+    prev.onAddTab !== next.onAddTab ||
+    prev.onCloseTab !== next.onCloseTab ||
+    prev.onRenameTab !== next.onRenameTab ||
+    prev.onFlipToSettings !== next.onFlipToSettings ||
+    prev.tabs.length !== next.tabs.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < prev.tabs.length; i++) {
+    const a = prev.tabs[i];
+    const b = next.tabs[i];
+    if (a.id !== b.id || a.title !== b.title || a.shortCode !== b.shortCode) {
+      return false;
+    }
+  }
+  return true;
 });

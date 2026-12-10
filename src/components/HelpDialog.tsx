@@ -39,7 +39,7 @@ interface HelpDialogProps {
   onInsertExample: (example: string) => void;
 }
 
-export const HelpDialog = forwardRef<HelpDialogHandle, HelpDialogProps>(
+export const HelpDialog = React.memo(forwardRef<HelpDialogHandle, HelpDialogProps>(
   ({ isOpen, nonModalDemo = false, onClose, onInsertExample }, ref) => {
     const instancePrefix = useId().replace(/:/g, '');
     const dialogRef = useRef<HTMLDialogElement>(null);
@@ -156,6 +156,7 @@ export const HelpDialog = forwardRef<HelpDialogHandle, HelpDialogProps>(
     };
 
     const filteredItems = useMemo(() => {
+      if (!isOpen) return [];
       const q = query.trim().toLowerCase();
       const terms = q ? q.split(/\s+/) : null;
       return HELP_ITEMS.filter((item) => {
@@ -166,7 +167,7 @@ export const HelpDialog = forwardRef<HelpDialogHandle, HelpDialogProps>(
         const haystack = HELP_SEARCH_TEXT.get(item.id) ?? '';
         return terms.every((term) => haystack.includes(term));
       });
-    }, [query, selectedCategories]);
+    }, [isOpen, query, selectedCategories]);
 
     // Re-wire interestfor ARIA attributes whenever filtered rows change
     useEffect(() => {
@@ -318,7 +319,7 @@ export const HelpDialog = forwardRef<HelpDialogHandle, HelpDialogProps>(
 
           {/* Compact Syntax-Only List + (i) Hover Toggletips */}
           <div className="help-results">
-            {filteredItems.length === 0 ? (
+            {!isOpen ? null : filteredItems.length === 0 ? (
               <div className="help-empty">
                 <span>No matching syntax.</span>
                 <button
@@ -389,5 +390,5 @@ export const HelpDialog = forwardRef<HelpDialogHandle, HelpDialogProps>(
       </dialog>
     );
   }
-);
+));
 HelpDialog.displayName = 'HelpDialog';

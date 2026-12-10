@@ -1,20 +1,26 @@
-import { RefObject, useEffect } from 'react';
+import { RefObject, useEffect, useRef } from 'react';
 
 /**
  * Toggles `.more-start` / `.more-end` classes on a horizontally scrollable strip
  * strictly when content overflows past the start or end edge.
- * Avoids WebKit's unsupported `animation-timeline: scroll()` fallback where
- * `fill-mode: both` immediately locks the start-edge fade on at `scrollLeft === 0`.
+ * Keeps `scroll` and `ResizeObserver` mounted across `depsKey` changes and
+ * coalesces layout re-checks into `requestAnimationFrame`.
  */
 export function useHorizontalScrollFade(
   ref: RefObject<HTMLElement | null>,
   active = true,
   depsKey?: string | number
 ): void {
+  const scheduleSyncRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     const el = ref.current;
-    if (!el || !active) return;
+    if (!el || !active) {
+      scheduleSyncRef.current = null;
+      return;
+    }
 
+    let rafId: number | null = null;
     const sync = () => {
       const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
       const pos = Math.abs(el.scrollLeft);
@@ -22,20 +28,38 @@ export function useHorizontalScrollFade(
       el.classList.toggle('more-end', maxScroll - pos > 2);
     };
 
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        sync();
+      });
+    };
+
+    scheduleSyncRef.current = scheduleSync;
     sync();
-    const raf = requestAnimationFrame(sync);
+    scheduleSync();
     el.addEventListener('scroll', sync, { passive: true });
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(sync);
+      ro = new ResizeObserver(scheduleSync);
       ro.observe(el);
     }
 
     return () => {
-      cancelAnimationFrame(raf);
+      scheduleSyncRef.current = null;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       el.removeEventListener('scroll', sync);
       ro?.disconnect();
     };
-  }, [ref, active, depsKey]);
+  }, [ref, active]);
+
+  useEffect(() => {
+    if (!active) return;
+    scheduleSyncRef.current?.();
+  }, [active, depsKey]);
 }

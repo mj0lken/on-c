@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { Temporal } from 'temporal-polyfill';
 import { CalculatorSettings, CalculatorTab, SheetRow } from '../types';
 import { getInitialRates } from './currencies';
 import { computeSheetTotalText, evaluateSheet, formatCompactCalcValue } from './evaluator';
+import { highlightLine } from './tokenizer';
 import {
   createArchivedTab,
   getArchiveStatusInfo,
@@ -46,10 +46,6 @@ import {
   isAppRouteLocation,
   normalizeBasePrefix,
 } from './routing';
-
-if (typeof (globalThis as Record<string, unknown>).Temporal === 'undefined') {
-  (globalThis as Record<string, unknown>).Temporal = Temporal;
-}
 
 const defaultSettings: CalculatorSettings = {
   theme: 'light',
@@ -337,7 +333,7 @@ describe('on/c Numi evaluation engine', () => {
     expect(isTabWorthArchiving(blankDefaultTab)).toBe(false);
     expect(isTabWorthArchiving(populatedTab)).toBe(true);
 
-    const t0 = Temporal.Instant.from('2026-05-01T12:00:00Z').epochMilliseconds;
+    const t0 = Date.parse('2026-05-01T12:00:00Z');
     const archived = createArchivedTab(populatedTab, t0);
 
     // Immediately after archiving with 30-day retention
@@ -349,18 +345,18 @@ describe('on/c Numi evaluation engine', () => {
     expect(freshInfo.isoRemaining).toBe('P30D');
 
     // 10 days later: expired under 7d, still active under 30d and 90d
-    const tPlus10d = Temporal.Instant.from('2026-05-11T12:00:00Z').epochMilliseconds;
+    const tPlus10d = Date.parse('2026-05-11T12:00:00Z');
     expect(pruneExpiredArchives([archived], 7, tPlus10d)).toHaveLength(0);
     expect(pruneExpiredArchives([archived], 30, tPlus10d)).toHaveLength(1);
     expect(pruneExpiredArchives([archived], 90, tPlus10d)).toHaveLength(1);
 
     // 45 days later: expired under 7d and 30d, still active under 90d
-    const tPlus45d = Temporal.Instant.from('2026-06-15T12:00:00Z').epochMilliseconds;
+    const tPlus45d = Date.parse('2026-06-15T12:00:00Z');
     expect(pruneExpiredArchives([archived], 30, tPlus45d)).toHaveLength(0);
     expect(pruneExpiredArchives([archived], 90, tPlus45d)).toHaveLength(1);
 
     // 20 minutes before 30-day expiry: still active (not truncated early to 0 hours)
-    const t20MinLeft = Temporal.Instant.from('2026-05-31T11:40:00Z').epochMilliseconds;
+    const t20MinLeft = Date.parse('2026-05-31T11:40:00Z');
     const finalHourInfo = getArchiveStatusInfo(archived, 30, t20MinLeft);
     expect(finalHourInfo.isExpired).toBe(false);
     expect(finalHourInfo.remainingText).toContain('20');
@@ -601,5 +597,155 @@ describe('on/c Numi evaluation engine', () => {
       expect(row.value).toBeNull();
       expect(row.formatted).toBeNull();
     }
+  });
+
+  it('preserves incremental FutureReferenceError semantics for failed earlier definitions, redefinitions, and self-references', () => {
+    // 1. Failed earlier definition + valid later definition -> FutureReferenceError in between
+    const failedEarlier = evaluateSheet(
+      makeRows(['x = 1 / 0', 'x + 5', 'x = 10', 'x + 5']),
+      defaultSettings,
+      fixedRates
+    );
+    expect(failedEarlier[0].value).toBeNull();
+    expect(failedEarlier[1].refError).toContain('x');
+    expect(failedEarlier[2].formatted).toBe('10');
+    expect(failedEarlier[3].formatted).toBe('15');
+
+    // 2. Valid earlier definition + redefinition -> uses active earlier value cleanly
+    const redefined = evaluateSheet(
+      makeRows(['x = 10', 'x + 5', 'x = x + 20', 'x + 1']),
+      defaultSettings,
+      fixedRates
+    );
+    expect(redefined[0].formatted).toBe('10');
+    expect(redefined[1].formatted).toBe('15');
+    expect(redefined[2].formatted).toBe('30');
+    expect(redefined[3].formatted).toBe('31');
+
+    // 3. Self-reference on only defining row -> FutureReferenceError on row 0, no bogus error on row 1
+    const selfRef = evaluateSheet(
+      makeRows(['y = y + 1', 'y + 5']),
+      defaultSettings,
+      fixedRates
+    );
+    expect(selfRef[0].refError).toContain('y');
+    expect(selfRef[1].refError).toBeUndefined();
+    expect(selfRef[1].value).toBeNull();
+
+    // 4. Stale autoVar on empty/heading row expires after that row
+    const staleAuto = evaluateSheet(
+      makeRows([{ text: '', autoVar: 'ans9' }, 'ans9 + 1']),
+      defaultSettings,
+      fixedRates
+    );
+    expect(staleAuto[1].refError).toBeUndefined();
+  });
+
+  it('normalizes phrase operators in one pass and keeps sticky-regex lexing & highlighting lossless', () => {
+    const phraseRows = evaluateSheet(
+      makeRows([
+        '25 as a % of 200',
+        '25 as % of 200',
+        '25 is what % of 200',
+        '6 multiplied   by 7',
+        '84 divided by 2',
+        '10 square metres in sq ft',
+        '100 km/h in miles per hour',
+        '10 meters per second in km/h',
+      ]),
+      defaultSettings,
+      fixedRates
+    );
+    expect(phraseRows[0].formatted).toBe('12.5%');
+    expect(phraseRows[1].formatted).toBe('12.5%');
+    expect(phraseRows[2].formatted).toBe('12.5%');
+    expect(phraseRows[3].formatted).toBe('42');
+    expect(phraseRows[4].formatted).toBe('42');
+    expect(phraseRows[5].formatted).toBe('107.6391 ft²');
+    expect(phraseRows[6].formatted).toBe('62.1371 mph');
+    expect(phraseRows[7].formatted).toBe('36 km/h');
+
+    const complexLines = [
+      'CA$120 + 50 zł + 100 Kč // multi-char currency symbols',
+      '32 °F to °C + sin(30°)',
+      '4 << 2 + 16 >> 1 + 2 ** 3',
+      '10 square centimetres + 5 fl oz',
+      'x = 42 // assignment',
+    ];
+    for (const line of complexLines) {
+      const spans = highlightLine(line, new Set(['x']), 'USD');
+      expect(spans.map((s) => s.text).join('')).toBe(line);
+    }
+
+    // Highlight cache reflects variable set changes without sorting
+    const beforeVar = highlightLine('rate * 2', new Set(), 'USD');
+    const afterVar = highlightLine('rate * 2', new Set(['rate']), 'USD');
+    expect(beforeVar[0].type).toBe('text');
+    expect(afterVar[0].type).toBe('variable');
+  });
+
+  it('computes DST-safe calendar-day archive retention and falls back to UTC for invalid time zones', () => {
+    const sampleTab: CalculatorTab = {
+      id: 't-dst',
+      title: 'DST Sheet',
+      nextAutoVarIndex: 1,
+      rows: [{ id: 'r1', text: '100 + 200' }],
+    };
+
+    // America/New_York spring-forward on 2026-03-08 (23h day):
+    // Archived 2026-03-01 12:00 EST (17:00Z) + 30 calendar days -> 2026-03-31 12:00 EDT (16:00Z)
+    const springArchived = {
+      archiveId: 'arc-spring',
+      tab: sampleTab,
+      archivedAtEpochMs: Date.parse('2026-03-01T17:00:00Z'),
+      archivedTimeZone: 'America/New_York',
+    };
+    const atStart = getArchiveStatusInfo(springArchived, 30, Date.parse('2026-03-01T17:00:00Z'));
+    expect(atStart.isExpired).toBe(false);
+    expect(atStart.isoRemaining).toBe('P30D');
+    expect(atStart.remainingText).toContain('30');
+
+    const oneMinBeforeSpringExpiry = getArchiveStatusInfo(
+      springArchived,
+      30,
+      Date.parse('2026-03-31T15:59:00Z')
+    );
+    expect(oneMinBeforeSpringExpiry.isExpired).toBe(false);
+    const atSpringExpiry = getArchiveStatusInfo(
+      springArchived,
+      30,
+      Date.parse('2026-03-31T16:00:00Z')
+    );
+    expect(atSpringExpiry.isExpired).toBe(true);
+
+    // America/New_York fall-back on 2026-11-01 (25h day):
+    // Archived 2026-10-15 12:00 EDT (16:00Z) + 30 calendar days -> 2026-11-14 12:00 EST (17:00Z)
+    const fallArchived = {
+      archiveId: 'arc-fall',
+      tab: sampleTab,
+      archivedAtEpochMs: Date.parse('2026-10-15T16:00:00Z'),
+      archivedTimeZone: 'America/New_York',
+    };
+    expect(
+      getArchiveStatusInfo(fallArchived, 30, Date.parse('2026-11-14T16:59:00Z')).isExpired
+    ).toBe(false);
+    expect(
+      getArchiveStatusInfo(fallArchived, 30, Date.parse('2026-11-14T17:00:00Z')).isExpired
+    ).toBe(true);
+
+    // Invalid timezone falls back gracefully to UTC without throwing
+    const invalidTzArchived = {
+      archiveId: 'arc-bad-tz',
+      tab: sampleTab,
+      archivedAtEpochMs: Date.parse('2026-05-01T12:00:00Z'),
+      archivedTimeZone: 'Invalid/Nonexistent_Zone',
+    };
+    const invalidTzInfo = getArchiveStatusInfo(
+      invalidTzArchived,
+      7,
+      Date.parse('2026-05-01T12:00:00Z')
+    );
+    expect(invalidTzInfo.isExpired).toBe(false);
+    expect(invalidTzInfo.isoRemaining).toBe('P7D');
   });
 });

@@ -10,7 +10,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { UNIT_CATEGORIES, UNIT_LIST_PUBLIC, unitDisplayName } from '../engine/units';
-import { CURRENCIES, flushCurrencyMetadataEnrichment } from '../engine/currencies';
+import { CURRENCIES, hydrateAllCurrencies } from '../engine/currencies';
 import { useToolbarFocusFallback } from '../hooks/useToolbarFocusFallback';
 import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade';
 
@@ -122,7 +122,7 @@ interface UnitsMenuProps {
   onRestoreSheetFocus?: () => void;
 }
 
-export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
+export const UnitsMenu = React.memo(forwardRef<UnitsMenuHandle, UnitsMenuProps>(
   ({ isOpen, placement, portalTarget, onOpenChange, onInsertUnit, onRestoreSheetFocus }, ref) => {
     const uid = useId().replace(/:/g, '');
     const panelId = `units-menu-${uid}`;
@@ -183,11 +183,10 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
       [isOpen, onOpenChange, focusSearchInput]
     );
 
-    // Currencies are registered at runtime by the FX feed, so flush metadata & rebuild when opened.
+    // Currencies are registered at runtime by the FX feed, so hydrate metadata & build only when open.
     const entries = useMemo(() => {
-      if (isOpen) {
-        flushCurrencyMetadataEnrichment();
-      }
+      if (!isOpen) return [];
+      hydrateAllCurrencies();
       return buildEntries();
     }, [openCount, isOpen]);
 
@@ -520,5 +519,5 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
       </>
     );
   }
-);
+));
 UnitsMenu.displayName = 'UnitsMenu';
