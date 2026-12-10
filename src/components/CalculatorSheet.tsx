@@ -22,9 +22,10 @@ interface CursorState {
 }
 
 export interface CalculatorSheetHandle {
-  insertAtCursor: (snippet: string) => void;
+  insertAtCursor: (snippet: string, options?: { padToken?: boolean }) => void;
   focusCurrentCursor: () => void;
   focusRow: (rowIndex: number, caretPos?: number) => void;
+  scrollActiveRowIntoView: () => void;
 }
 
 const SHEET_NAME_SUGGESTIONS = [
@@ -251,6 +252,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     if (input) {
       input.focus({ preventScroll: true });
       input.setSelectionRange(pending.start, pending.end);
+      input.scrollIntoView({ block: 'nearest' });
       const idx = rows.findIndex((r) => r.id === pending.rowId);
       if (idx >= 0) {
         setFocusedRowIndex(idx);
@@ -271,14 +273,22 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
   useImperativeHandle(
     ref,
     () => ({
-      insertAtCursor: (snippet: string) => {
+      insertAtCursor: (snippet: string, options?: { padToken?: boolean }) => {
         const safeRowIdx = Math.min(Math.max(0, cursorRef.current.rowIndex), rows.length - 1);
         const targetRow = rows[safeRowIdx];
         if (!targetRow) return;
         const safeStart = Math.min(cursorRef.current.start, targetRow.text.length);
         const safeEnd = Math.min(cursorRef.current.end, targetRow.text.length);
-        const nextText = targetRow.text.slice(0, safeStart) + snippet + targetRow.text.slice(safeEnd);
-        const nextPos = safeStart + snippet.length;
+        let inserted = snippet;
+        if (options?.padToken) {
+          const beforeChar = safeStart > 0 ? targetRow.text[safeStart - 1] : '';
+          const afterChar = safeEnd < targetRow.text.length ? targetRow.text[safeEnd] : '';
+          const lead = beforeChar && !/[\s(]/.test(beforeChar) ? ' ' : '';
+          const trail = afterChar && /[0-9A-Za-z\u00B0]/.test(afterChar) ? ' ' : '';
+          inserted = lead + snippet + trail;
+        }
+        const nextText = targetRow.text.slice(0, safeStart) + inserted + targetRow.text.slice(safeEnd);
+        const nextPos = safeStart + inserted.length;
         const nextRows = rows.map((r, i) => (i === safeRowIdx ? { ...r, text: nextText } : r));
         pendingFocusRef.current = { rowId: targetRow.id, start: nextPos, end: nextPos };
         onUpdateRows(nextRows, undefined, true);
@@ -294,6 +304,13 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
           input.setSelectionRange(pos, pos);
           setFocusedRowIndex(safeRowIdx);
         }
+      },
+      scrollActiveRowIntoView: () => {
+        const safeRowIdx = Math.min(Math.max(0, cursorRef.current.rowIndex), rows.length - 1);
+        const targetRow = rows[safeRowIdx];
+        if (!targetRow) return;
+        const input = inputRefs.current.get(targetRow.id);
+        input?.scrollIntoView({ block: 'nearest' });
       },
       focusRow: (rowIndex: number, caretPos?: number) => {
         const safeRowIdx = Math.min(Math.max(0, rowIndex), rows.length - 1);

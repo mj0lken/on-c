@@ -34,25 +34,137 @@ test('/help opens full size, centered, without dimmed backdrop', async ({ page }
   expect(await dialog.locator('.help-results *').count()).toBeGreaterThan(5);
 });
 
-for (const [label, selector, closeLabel] of [
-  ['/char', '.symbol-more-popover:not(.units-menu-popover):popover-open', 'Close symbols'],
-  ['/units', '.units-menu-popover:popover-open', 'Close units'],
-] as const) {
-  test(`${label} opens like /help (full size, inside viewport, rows visible, close × works)`, async ({ page }) => {
-    await page.getByRole('button', { name: new RegExp(`^${label}`) }).click();
-    const pop = page.locator(selector);
-    await expectFullSize(pop);
-    await expectInsideViewport(page, pop);
-    const list = pop.locator('.symbol-list');
-    expect((await list.boundingBox())!.height, 'list is not collapsed').toBeGreaterThan(150);
-    await expect(pop.locator('.symbol-list-item').first()).toBeVisible();
+test('/char and /units open as dual side wings on wide viewports without covering input or closing on use', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.getByRole('button', { name: 'New sheet tab' }).click();
+  const firstInput = page.locator('.expr-input').first();
+  await expect(firstInput).toBeFocused();
+  await firstInput.fill('sin 30');
 
-    const closeBtn = pop.getByRole('button', { name: closeLabel });
+  const card = page.locator('.calc-face-front');
+  const cardBox = (await card.boundingBox())!;
+
+  // Open /char -> detached left side wing
+  await page.getByRole('button', { name: /^\/char/ }).click();
+  const charPanel = page.locator('.calc-side-wing.char-panel');
+  await expect(charPanel).toBeVisible();
+  await expectInsideViewport(page, charPanel);
+  const charBox = (await charPanel.boundingBox())!;
+  expect(charBox.x + charBox.width).toBeLessThanOrEqual(cardBox.x - 6);
+  expect((await charPanel.locator('.symbol-list').boundingBox())!.height).toBeGreaterThan(250);
+
+  // Open /units while /char stays open -> detached right side wing
+  await page.getByRole('button', { name: /^\/units/ }).click();
+  const unitsPanel = page.locator('.calc-side-wing.units-panel');
+  await expect(unitsPanel).toBeVisible();
+  await expect(charPanel).toBeVisible();
+  await expectInsideViewport(page, unitsPanel);
+  const unitsBox = (await unitsPanel.boundingBox())!;
+  expect(unitsBox.x).toBeGreaterThanOrEqual(cardBox.x + cardBox.width + 6);
+  expect((await unitsPanel.locator('.symbol-list').boundingBox())!.height).toBeGreaterThan(250);
+
+  // Clicking a symbol inserts at cursor and keeps both wings open
+  await charPanel.locator('[data-tour-target="char-item-deg"]').click();
+  await expect(firstInput).toHaveValue('sin 30°');
+  await expect(page.locator('.result-chip').first()).toHaveText('0.5');
+  await expect(charPanel).toBeVisible();
+  await expect(unitsPanel).toBeVisible();
+
+  // Typing in sheet keeps wings open; clicking a unit inserts with automatic spacing
+  await firstInput.press('Enter');
+  const secondInput = page.locator('.expr-input').nth(1);
+  await secondInput.fill('200');
+  await unitsPanel.getByRole('textbox', { name: 'Search units' }).fill('SEK');
+  await unitsPanel.locator('.unit-insert-btn').first().click();
+  await expect(secondInput).toHaveValue('200 SEK');
+  await expect(unitsPanel).toBeVisible();
+
+  // Escape inside /char closes /char and restores focus to the sheet
+  await charPanel.getByRole('textbox', { name: 'Search symbols and operators' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(charPanel).toBeHidden();
+  await expect(unitsPanel).toBeVisible();
+
+  // Close button on /units closes it cleanly
+  await unitsPanel.getByRole('button', { name: 'Close units' }).click();
+  await expect(unitsPanel).toBeHidden();
+});
+
+for (const [label, selector, closeLabel] of [
+  ['/char', '.calc-bottom-tray.char-panel', 'Close symbols'],
+  ['/units', '.calc-bottom-tray.units-panel', 'Close units'],
+] as const) {
+  test(`${label} docks as a non-covering bottom tray on narrow viewports`, async ({ page }) => {
+    await page.getByRole('button', { name: new RegExp(`^${label}`) }).click();
+    const tray = page.locator(selector);
+    await expect(tray).toBeVisible();
+    await expectInsideViewport(page, tray);
+    const list = tray.locator('.symbol-list');
+    expect((await list.boundingBox())!.height, 'list is not collapsed').toBeGreaterThan(130);
+    await expect(tray.locator('.symbol-list-item').first()).toBeVisible();
+
+    // Sheet remains visible and uncovered above the tray
+    const sheetBox = (await page.locator('.sheet-scroller').boundingBox())!;
+    const trayBox = (await tray.boundingBox())!;
+    expect(sheetBox.height).toBeGreaterThan(150);
+    expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(trayBox.y + 1);
+
+    // Typing in sheet keeps tray open
+    const lastInput = page.locator('.expr-input').last();
+    await lastInput.click();
+    await lastInput.fill('42 + 8');
+    await expect(tray).toBeVisible();
+
+    const closeBtn = tray.getByRole('button', { name: closeLabel });
     await expect(closeBtn).toBeVisible();
     await closeBtn.click();
-    await expect(pop).toBeHidden();
+    await expect(tray).toBeHidden();
   });
 }
+
+test('Tauri desktop runtime syncs side wing dimensions via set_side_wings_layout', async ({ page }) => {
+  const tauriPage = await page.context().newPage();
+  await tauriPage.addInitScript(() => {
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    (window as unknown as Record<string, unknown>).__WING_CALLS__ = calls;
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } },
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        calls.push({ cmd, args });
+        if (cmd === 'set_side_wings_layout') {
+          return { fits: true };
+        }
+        return null;
+      },
+    };
+  });
+  await tauriPage.setViewportSize({ width: 1100, height: 640 });
+  await tauriPage.goto('/app');
+
+  await tauriPage.getByRole('button', { name: /^\/char/ }).click();
+  await tauriPage.getByRole('button', { name: /^\/units/ }).click();
+  // Flipping to Settings tucks wings back to 0/0
+  await tauriPage.locator('[data-tour-target="settings-btn"]').click();
+
+  await expect
+    .poll(async () =>
+      tauriPage.evaluate(() =>
+        (
+          (window as unknown as Record<string, Array<{ cmd: string; args: Record<string, unknown> }>>)
+            .__WING_CALLS__ ?? []
+        )
+          .filter((c) => c.cmd === 'set_side_wings_layout')
+          .map((c) => c.args)
+      )
+    )
+    .toEqual([
+      { leftWidth: 250, rightWidth: 0 },
+      { leftWidth: 250, rightWidth: 278 },
+      { leftWidth: 0, rightWidth: 0 },
+    ]);
+
+  await tauriPage.close();
+});
 
 test('tab close × is rendered inside the tab pill and closes the tab', async ({ page }) => {
   await page.getByRole('button', { name: 'New sheet tab' }).click();
@@ -417,7 +529,7 @@ test('/help and /units category strips never fade prematurely on left and keep f
 
   // 2. /units topics bar (first "All" chip and last "Currencies" chip unclipped + directional fades)
   await page.getByRole('button', { name: /^\/units/ }).click();
-  const unitsBar = page.locator('.units-menu-popover:popover-open .units-topics-bar');
+  const unitsBar = page.locator('.units-panel .units-topics-bar');
   await expect(unitsBar).toBeVisible();
   await expect(unitsBar).not.toHaveClass(/more-start/);
   await expect(unitsBar).toHaveClass(/more-end/);

@@ -380,9 +380,11 @@
   width: min(100%, 500px);
   height: clamp(436px, 54dvh, 510px);
   text-align: left;
+  transform: translateX(var(--wing-shift-x, 0px));
   transition:
     width 0.36s cubic-bezier(0.22, 1, 0.36, 1),
-    height 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+    height 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 
   @media (prefers-reduced-motion: reduce) {
     transition-duration: 0.1s;
@@ -400,7 +402,8 @@
 }
 
 /* Elevate the calculator crisply against both white and dark page backgrounds */
-.hero-calculator-frame .calc-face {
+.hero-calculator-frame .calc-face,
+.hero-calculator-frame .calc-side-wing {
   box-shadow:
     0 30px 72px -18px rgba(0, 0, 0, 0.34),
     0 8px 22px -6px rgba(0, 0, 0, 0.14);

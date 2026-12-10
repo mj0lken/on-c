@@ -87,6 +87,13 @@ export interface AppProps {
 }
 
 const LIVE_TOUR_TAB_ID = 'tab-live-tour';
+const CHAR_WING_WIDTH = 240;
+const UNITS_WING_WIDTH = 268;
+const WING_GAP = 10;
+const LEFT_WING_SPAN = CHAR_WING_WIDTH + WING_GAP;
+const RIGHT_WING_SPAN = UNITS_WING_WIDTH + WING_GAP;
+const MIN_SHEET_WIDTH = 380;
+const VIEWPORT_EDGE_MARGIN = 12;
 
 export const App = forwardRef<AppHandle, AppProps>(
   ({ embeddedInSite = false, onUserInteract, onCalcThemeChange }, ref) => {
@@ -102,6 +109,20 @@ export const App = forwardRef<AppHandle, AppProps>(
     const [isFlipped, setIsFlipped] = useState(false);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
     const [isTourHelpMode, setIsTourHelpMode] = useState(false);
+    const [isCharOpen, setIsCharOpen] = useState(false);
+    const [isUnitsOpen, setIsUnitsOpen] = useState(false);
+    const [activeTrayPanel, setActiveTrayPanel] = useState<'char' | 'units'>('char');
+    const [viewportWidth, setViewportWidth] = useState<number>(() =>
+      typeof window !== 'undefined' ? window.innerWidth : 1200
+    );
+    const [cardWidth, setCardWidth] = useState<number>(490);
+    const [tauriLayoutState, setTauriLayoutState] = useState<{ syncing: boolean; fits: boolean }>({
+      syncing: false,
+      fits: false,
+    });
+    const [leftWingSlot, setLeftWingSlot] = useState<HTMLDivElement | null>(null);
+    const [rightWingSlot, setRightWingSlot] = useState<HTMLDivElement | null>(null);
+    const [bottomTraySlot, setBottomTraySlot] = useState<HTMLDivElement | null>(null);
     const [tourTypingRowId, setTourTypingRowId] = useState<string | null>(null);
     const [toastMessage, setToastMessage] = useState<string | null>(null);
     const [osIsDark, setOsIsDark] = useState<boolean>(() =>
@@ -132,6 +153,8 @@ export const App = forwardRef<AppHandle, AppProps>(
     const redoStacksRef = useRef<Map<string, HistorySnapshot[]>>(new Map());
     const toastTimerRef = useRef<number | null>(null);
     const tourTargetTabIdRef = useRef<string | null>(null);
+    const stageRef = useRef<HTMLDivElement>(null);
+    const perspectiveRef = useRef<HTMLDivElement>(null);
     const sheetRef = useRef<CalculatorSheetHandle>(null);
     const symbolToolbarRef = useRef<SymbolToolbarHandle>(null);
     const unitsMenuRef = useRef<UnitsMenuHandle>(null);
@@ -203,6 +226,192 @@ export const App = forwardRef<AppHandle, AppProps>(
         }
       })();
     }, [isTauri, settings.showMenuBarIcon]);
+
+    useEffect(() => {
+      if (typeof window === 'undefined') return;
+      const onResize = () => setViewportWidth(window.innerWidth);
+      window.addEventListener('resize', onResize, { passive: true });
+      return () => window.removeEventListener('resize', onResize);
+    }, []);
+
+    useEffect(() => {
+      const el = perspectiveRef.current;
+      if (!el) return;
+      setCardWidth(el.clientWidth || 490);
+      if (typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(() => {
+        setCardWidth(el.clientWidth || 490);
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, []);
+
+    const wantChar = isCharOpen && !isFlipped;
+    const wantUnits = isUnitsOpen && !isFlipped;
+
+    const prevTauriWingsRef = useRef<{ left: number; right: number }>({ left: 0, right: 0 });
+    useEffect(() => {
+      if (!isTauri) return;
+      const leftWidth = wantChar ? LEFT_WING_SPAN : 0;
+      const rightWidth = wantUnits ? RIGHT_WING_SPAN : 0;
+      if (
+        prevTauriWingsRef.current.left === leftWidth &&
+        prevTauriWingsRef.current.right === rightWidth
+      ) {
+        return;
+      }
+      prevTauriWingsRef.current = { left: leftWidth, right: rightWidth };
+
+      let cancelled = false;
+      if (leftWidth > 0 || rightWidth > 0) {
+        setTauriLayoutState((prev) => ({ ...prev, syncing: true }));
+      }
+
+      void (async () => {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          const res = await invoke<{ fits?: boolean } | null>('set_side_wings_layout', {
+            leftWidth,
+            rightWidth,
+          });
+          if (cancelled) return;
+          if (typeof window !== 'undefined') {
+            setViewportWidth(window.innerWidth);
+          }
+          setTauriLayoutState({ syncing: false, fits: Boolean(res?.fits) });
+        } catch {
+          if (cancelled) return;
+          setTauriLayoutState({ syncing: false, fits: false });
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+      };
+    }, [isTauri, wantChar, wantUnits]);
+
+    const { charPlacement, unitsPlacement, wingShiftX, holdTauriMount } = useMemo(() => {
+      if (isTauri) {
+        const needed = (wantChar ? LEFT_WING_SPAN : 0) + (wantUnits ? RIGHT_WING_SPAN : 0);
+        const widthReady = viewportWidth >= MIN_SHEET_WIDTH + needed - 4;
+        if (tauriLayoutState.fits && widthReady) {
+          return {
+            charPlacement: 'wing' as const,
+            unitsPlacement: 'wing' as const,
+            wingShiftX: 0,
+            holdTauriMount: false,
+          };
+        }
+        if (tauriLayoutState.syncing && needed > 0) {
+          return {
+            charPlacement: 'wing' as const,
+            unitsPlacement: 'wing' as const,
+            wingShiftX: 0,
+            holdTauriMount: true,
+          };
+        }
+        return {
+          charPlacement: 'tray' as const,
+          unitsPlacement: 'tray' as const,
+          wingShiftX: 0,
+          holdTauriMount: false,
+        };
+      }
+
+      const needL = wantChar ? LEFT_WING_SPAN : 0;
+      const needR = wantUnits ? RIGHT_WING_SPAN : 0;
+      let cPlace: 'wing' | 'tray' = 'tray';
+      let uPlace: 'wing' | 'tray' = 'tray';
+
+      if (cardWidth + needL + needR + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth) {
+        cPlace = 'wing';
+        uPlace = 'wing';
+      } else if (wantChar && wantUnits) {
+        const charFitsAlone = cardWidth + LEFT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
+        const unitsFitsAlone =
+          cardWidth + RIGHT_WING_SPAN + 2 * VIEWPORT_EDGE_MARGIN <= viewportWidth;
+        if (activeTrayPanel === 'char' && charFitsAlone) {
+          cPlace = 'wing';
+          uPlace = 'tray';
+        } else if (activeTrayPanel === 'units' && unitsFitsAlone) {
+          cPlace = 'tray';
+          uPlace = 'wing';
+        } else if (charFitsAlone) {
+          cPlace = 'wing';
+          uPlace = 'tray';
+        } else if (unitsFitsAlone) {
+          cPlace = 'tray';
+          uPlace = 'wing';
+        }
+      }
+
+      const effL = wantChar && cPlace === 'wing' ? LEFT_WING_SPAN : 0;
+      const effR = wantUnits && uPlace === 'wing' ? RIGHT_WING_SPAN : 0;
+      const unshiftedLeft = (viewportWidth - cardWidth) / 2;
+      const minShift = VIEWPORT_EDGE_MARGIN + effL - unshiftedLeft;
+      const maxShift = unshiftedLeft - VIEWPORT_EDGE_MARGIN - effR;
+      const shiftX =
+        minShift <= maxShift ? Math.round(Math.min(Math.max(0, minShift), maxShift)) : 0;
+
+      return {
+        charPlacement: cPlace,
+        unitsPlacement: uPlace,
+        wingShiftX: shiftX,
+        holdTauriMount: false,
+      };
+    }, [isTauri, wantChar, wantUnits, viewportWidth, cardWidth, tauriLayoutState, activeTrayPanel]);
+
+    useEffect(() => {
+      if (isTauri || !embeddedInSite) return;
+      const frame = stageRef.current?.parentElement;
+      if (!frame) return;
+      frame.style.setProperty('--wing-shift-x', `${wingShiftX}px`);
+      return () => {
+        frame.style.removeProperty('--wing-shift-x');
+      };
+    }, [isTauri, embeddedInSite, wingShiftX]);
+
+    const bothWantTray =
+      wantChar && wantUnits && charPlacement === 'tray' && unitsPlacement === 'tray';
+    const displayCharOpen = wantChar && !(bothWantTray && activeTrayPanel === 'units');
+    const displayUnitsOpen = wantUnits && !(bothWantTray && activeTrayPanel === 'char');
+
+    const hasActiveTray =
+      !holdTauriMount &&
+      ((displayCharOpen && charPlacement === 'tray') ||
+        (displayUnitsOpen && unitsPlacement === 'tray'));
+
+    useEffect(() => {
+      if (hasActiveTray) {
+        requestAnimationFrame(() => sheetRef.current?.scrollActiveRowIntoView());
+      }
+    }, [hasActiveTray, displayCharOpen, displayUnitsOpen]);
+
+    const handleCharOpenChange = useCallback(
+      (open: boolean) => {
+        if (open) {
+          setActiveTrayPanel('char');
+          if (charPlacement === 'tray' && unitsPlacement === 'tray') {
+            setIsUnitsOpen(false);
+          }
+        }
+        setIsCharOpen(open);
+      },
+      [charPlacement, unitsPlacement]
+    );
+
+    const handleUnitsOpenChange = useCallback(
+      (open: boolean) => {
+        if (open) {
+          setActiveTrayPanel('units');
+          if (charPlacement === 'tray' && unitsPlacement === 'tray') {
+            setIsCharOpen(false);
+          }
+        }
+        setIsUnitsOpen(open);
+      },
+      [charPlacement, unitsPlacement]
+    );
 
     useEffect(() => {
       persistJson(ARCHIVED_TABS_KEY, archivedTabs);
@@ -521,6 +730,7 @@ export const App = forwardRef<AppHandle, AppProps>(
           setIsHelpOpen(false);
           setIsTourHelpMode(false);
           symbolToolbarRef.current?.closePicker();
+          unitsMenuRef.current?.close();
 
           const safeRows = initialRows.length > 0 ? initialRows : [{ id: 't-1', text: '# ' }];
 
@@ -759,6 +969,7 @@ export const App = forwardRef<AppHandle, AppProps>(
 
     return (
       <div
+        ref={stageRef}
         className={[
           'app-stage',
           'calculator-theme-scope',
@@ -775,149 +986,202 @@ export const App = forwardRef<AppHandle, AppProps>(
         onPointerDownCapture={handleStageTrustedInteract}
         onKeyDownCapture={handleStageTrustedInteract}
       >
-        <div className="calc-perspective">
-          <div className={`calc-flipper ${isFlipped ? 'is-flipped' : ''}`}>
-            {/* FRONT FACE: Calculator */}
-            <main
-              className="calc-face calc-face-front"
-              aria-label="on/c Calculator"
-              inert={isFlipped}
-            >
-              <TabBar
-                tabs={tabs}
-                activeTabId={activeTab.id}
-                canCloseActiveTab={canCloseActiveTab}
-                isTabWorthArchiving={isTabWorthArchiving}
-                isTauri={isTauri}
-                updateAvailableVersion={updateAvailableVersion}
-                isInstallingUpdate={isInstallingUpdate}
-                onReviewUpdate={() => setIsFlipped(true)}
-                onSelectTab={setActiveTabId}
-                onAddTab={handleAddTab}
-                onCloseTab={handleCloseTab}
-                onRenameTab={handleRenameTab}
-                onFlipToSettings={() => setIsFlipped(true)}
-              />
+        <div
+          className="calc-stage-cluster"
+          style={
+            !isTauri && !embeddedInSite && wingShiftX !== 0
+              ? ({ '--wing-shift-x': `${wingShiftX}px` } as React.CSSProperties)
+              : undefined
+          }
+        >
+          <div
+            ref={setLeftWingSlot}
+            className={`calc-wing-host calc-wing-host-left${
+              !holdTauriMount && displayCharOpen && charPlacement === 'wing' ? ' is-open' : ''
+            }`}
+          />
 
-              <CalculatorSheet
-                ref={sheetRef}
-                tabId={activeTab.id}
-                rows={activeTab.rows}
-                evaluatedRows={evaluatedRows}
-                nextAutoVarIndex={activeTab.nextAutoVarIndex}
-                settings={settings}
-                tourTypingRowId={tourTypingRowId}
-                onUpdateRows={updateActiveTabRows}
-                onChangeAnswerColRatio={(ratio) => handleUpdateSettings({ answerColRatio: ratio })}
-                onOpenHelp={openManualHelp}
-                onOpenCharPicker={() => symbolToolbarRef.current?.openPicker()}
-                onOpenUnits={() => unitsMenuRef.current?.open()}
-                onNotify={showToast}
-              />
-
-              <footer className="calc-footer">
-                <SymbolToolbar
-                  ref={symbolToolbarRef}
-                  onInsertSymbol={(sym) => sheetRef.current?.insertAtCursor(sym)}
-                  onRestoreSheetFocus={() => sheetRef.current?.focusCurrentCursor()}
-                  afterCharSlot={
-                    <>
-                      <UnitsMenu
-                        ref={unitsMenuRef}
-                        onRestoreSheetFocus={() => sheetRef.current?.focusCurrentCursor()}
-                      />
-                      <button
-                        type="button"
-                        className="sym-btn sym-more-btn"
-                        data-tour-target="help-btn"
-                        onClick={openManualHelp}
-                        title="Syntax Reference (/help)"
-                        aria-label="/help — Syntax Reference"
-                      >
-                        /help
-                      </button>
-                    </>
-                  }
+          <div ref={perspectiveRef} className="calc-perspective">
+            <div className={`calc-flipper ${isFlipped ? 'is-flipped' : ''}`}>
+              {/* FRONT FACE: Calculator */}
+              <main
+                className="calc-face calc-face-front"
+                aria-label="on/c Calculator"
+                inert={isFlipped}
+              >
+                <TabBar
+                  tabs={tabs}
+                  activeTabId={activeTab.id}
+                  canCloseActiveTab={canCloseActiveTab}
+                  isTabWorthArchiving={isTabWorthArchiving}
+                  isTauri={isTauri}
+                  updateAvailableVersion={updateAvailableVersion}
+                  isInstallingUpdate={isInstallingUpdate}
+                  onReviewUpdate={() => setIsFlipped(true)}
+                  onSelectTab={setActiveTabId}
+                  onAddTab={handleAddTab}
+                  onCloseTab={handleCloseTab}
+                  onRenameTab={handleRenameTab}
+                  onFlipToSettings={() => setIsFlipped(true)}
                 />
 
-                <div className="footer-right">
-                  <div className="footer-status">
-                    {toastMessage ? (
-                      <span className="status-toast" role="status" aria-live="polite">
-                        {toastMessage}
-                      </span>
-                    ) : sheetTotalText ? (
-                      <span className="footer-total">Total: {sheetTotalText}</span>
-                    ) : (
-                      <span className="footer-muted">Type /help for syntax</span>
-                    )}
-                  </div>
+                <CalculatorSheet
+                  ref={sheetRef}
+                  tabId={activeTab.id}
+                  rows={activeTab.rows}
+                  evaluatedRows={evaluatedRows}
+                  nextAutoVarIndex={activeTab.nextAutoVarIndex}
+                  settings={settings}
+                  tourTypingRowId={tourTypingRowId}
+                  onUpdateRows={updateActiveTabRows}
+                  onChangeAnswerColRatio={(ratio) => handleUpdateSettings({ answerColRatio: ratio })}
+                  onOpenHelp={openManualHelp}
+                  onOpenCharPicker={() => symbolToolbarRef.current?.openPicker()}
+                  onOpenUnits={() => unitsMenuRef.current?.open()}
+                  onNotify={showToast}
+                />
 
-                  <ExportMenu
-                    tab={activeTab}
-                    evaluatedRows={evaluatedRows}
-                    totalText={sheetTotalText}
-                    isTauri={isTauri}
-                    onNotify={showToast}
+                <div
+                  ref={setBottomTraySlot}
+                  className={`calc-bottom-tray-host${hasActiveTray ? ' is-open' : ''}`}
+                />
+
+                <footer className="calc-footer">
+                  <SymbolToolbar
+                    ref={symbolToolbarRef}
+                    isOpen={displayCharOpen}
+                    placement={charPlacement}
+                    portalTarget={
+                      holdTauriMount
+                        ? null
+                        : charPlacement === 'wing'
+                          ? leftWingSlot
+                          : bottomTraySlot
+                    }
+                    onOpenChange={handleCharOpenChange}
+                    onInsertSymbol={(sym) => sheetRef.current?.insertAtCursor(sym)}
+                    onRestoreSheetFocus={() => sheetRef.current?.focusCurrentCursor()}
+                    afterCharSlot={
+                      <>
+                        <UnitsMenu
+                          ref={unitsMenuRef}
+                          isOpen={displayUnitsOpen}
+                          placement={unitsPlacement}
+                          portalTarget={
+                            holdTauriMount
+                              ? null
+                              : unitsPlacement === 'wing'
+                                ? rightWingSlot
+                                : bottomTraySlot
+                          }
+                          onOpenChange={handleUnitsOpenChange}
+                          onInsertUnit={(unitSym) =>
+                            sheetRef.current?.insertAtCursor(unitSym, { padToken: true })
+                          }
+                          onRestoreSheetFocus={() => sheetRef.current?.focusCurrentCursor()}
+                        />
+                        <button
+                          type="button"
+                          className="sym-btn sym-more-btn"
+                          data-tour-target="help-btn"
+                          onClick={openManualHelp}
+                          title="Syntax Reference (/help)"
+                          aria-label="/help — Syntax Reference"
+                        >
+                          /help
+                        </button>
+                      </>
+                    }
                   />
-                </div>
-              </footer>
-            </main>
 
-            {/* BACK FACE: Settings (180° Y-axis rotated) */}
-            <aside
-              className="calc-face calc-face-back"
-              aria-label="Calculator Preferences"
-              inert={!isFlipped}
-            >
-              <SettingsBack
-                settings={settings}
-                fxState={fxState}
-                isRefreshingFx={isRefreshingFx}
-                archivedTabs={archivedTabs}
-                appVersion={appVersion}
-                isTauri={isTauri}
-                updateAvailableVersion={updateAvailableVersion}
-                isCheckingUpdate={isCheckingUpdate}
-                isInstallingUpdate={isInstallingUpdate}
-                lastCheckResult={lastCheckResult}
-                lastCheckedAt={lastCheckedAt}
-                canCheckForUpdates={canCheckForUpdates}
-                toastMessage={toastMessage}
-                onCheckForUpdates={() => void checkForUpdates()}
-                onInstallUpdate={() => void installUpdate()}
-                onOpenReleasePage={() => void openReleasePage(updateAvailableVersion ?? appVersion)}
-                onUpdateSettings={handleUpdateSettings}
-                onRefreshRates={() => void handleRefreshRates(true)}
-                onRestoreArchivedTab={handleRestoreArchivedTab}
-                onDeleteArchivedTab={handleDeleteArchivedTab}
-                onFlipBack={() => setIsFlipped(false)}
+                  <div className="footer-right">
+                    <div className="footer-status">
+                      {toastMessage ? (
+                        <span className="status-toast" role="status" aria-live="polite">
+                          {toastMessage}
+                        </span>
+                      ) : sheetTotalText ? (
+                        <span className="footer-total">Total: {sheetTotalText}</span>
+                      ) : (
+                        <span className="footer-muted">Type /help for syntax</span>
+                      )}
+                    </div>
+
+                    <ExportMenu
+                      tab={activeTab}
+                      evaluatedRows={evaluatedRows}
+                      totalText={sheetTotalText}
+                      isTauri={isTauri}
+                      onNotify={showToast}
+                    />
+                  </div>
+                </footer>
+              </main>
+
+              {/* BACK FACE: Settings (180° Y-axis rotated) */}
+              <aside
+                className="calc-face calc-face-back"
+                aria-label="Calculator Preferences"
+                inert={!isFlipped}
+              >
+                <SettingsBack
+                  settings={settings}
+                  fxState={fxState}
+                  isRefreshingFx={isRefreshingFx}
+                  archivedTabs={archivedTabs}
+                  appVersion={appVersion}
+                  isTauri={isTauri}
+                  updateAvailableVersion={updateAvailableVersion}
+                  isCheckingUpdate={isCheckingUpdate}
+                  isInstallingUpdate={isInstallingUpdate}
+                  lastCheckResult={lastCheckResult}
+                  lastCheckedAt={lastCheckedAt}
+                  canCheckForUpdates={canCheckForUpdates}
+                  toastMessage={toastMessage}
+                  onCheckForUpdates={() => void checkForUpdates()}
+                  onInstallUpdate={() => void installUpdate()}
+                  onOpenReleasePage={() =>
+                    void openReleasePage(updateAvailableVersion ?? appVersion)
+                  }
+                  onUpdateSettings={handleUpdateSettings}
+                  onRefreshRates={() => void handleRefreshRates(true)}
+                  onRestoreArchivedTab={handleRestoreArchivedTab}
+                  onDeleteArchivedTab={handleDeleteArchivedTab}
+                  onFlipBack={() => setIsFlipped(false)}
+                />
+              </aside>
+            </div>
+
+            {isHelpOpen && isTourHelpMode && (
+              <div
+                className="calc-inline-scrim"
+                aria-hidden="true"
+                onClick={() => {
+                  setIsHelpOpen(false);
+                  setIsTourHelpMode(false);
+                }}
               />
-            </aside>
+            )}
+
+            {/* Inline tour demo stays inside the card (positioned against .calc-perspective). */}
+            {isTourHelpMode && (
+              <HelpDialog
+                key="inline"
+                ref={helpDialogRef}
+                isOpen={isHelpOpen}
+                nonModalDemo={true}
+                onClose={closeHelp}
+                onInsertExample={handleInsertExample}
+              />
+            )}
           </div>
 
-          {isHelpOpen && isTourHelpMode && (
-            <div
-              className="calc-inline-scrim"
-              aria-hidden="true"
-              onClick={() => {
-                setIsHelpOpen(false);
-                setIsTourHelpMode(false);
-              }}
-            />
-          )}
-
-          {/* Inline tour demo stays inside the card (positioned against .calc-perspective). */}
-          {isTourHelpMode && (
-            <HelpDialog
-            key="inline"
-            ref={helpDialogRef}
-            isOpen={isHelpOpen}
-            nonModalDemo={true}
-            onClose={closeHelp}
-            onInsertExample={handleInsertExample}
+          <div
+            ref={setRightWingSlot}
+            className={`calc-wing-host calc-wing-host-right${
+              !holdTauriMount && displayUnitsOpen && unitsPlacement === 'wing' ? ' is-open' : ''
+            }`}
           />
-          )}
         </div>
 
         {/* Manual modal help lives OUTSIDE .calc-perspective: WebKit (Tauri) fails to paint

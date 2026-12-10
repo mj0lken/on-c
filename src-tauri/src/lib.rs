@@ -1,8 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri::{
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent, Size,
+    State, WebviewWindow, WindowEvent,
+};
 
 fn sanitize_export_parts(filename: &str) -> (String, &'static str) {
     let base_name = Path::new(filename)
@@ -120,6 +124,203 @@ fn build_tray_icon_image() -> tauri::image::Image<'static> {
 
 struct MenuBarState(AtomicBool);
 
+const MIN_SHEET_WIDTH_LOGICAL: f64 = 380.0;
+const MIN_SHEET_HEIGHT_LOGICAL: f64 = 420.0;
+const MAX_WING_WIDTH_LOGICAL: f64 = 600.0;
+
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+struct WingWindowTracker {
+    applied_left: f64,
+    applied_right: f64,
+    nudge_x_phys: i32,
+}
+
+#[derive(Default)]
+struct SideWingsState {
+    applying: AtomicBool,
+    tracker: Mutex<WingWindowTracker>,
+}
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+struct SideWingsLayoutResult {
+    fits: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct WingFramePlan {
+    fits: bool,
+    target_x: i32,
+    target_width: u32,
+    min_width_logical: f64,
+    next_tracker: WingWindowTracker,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WingWindowMetrics {
+    current_x: i32,
+    current_width: u32,
+    scale: f64,
+    monitor_bounds: Option<(i32, u32)>,
+}
+
+fn compute_wing_window_frame(
+    metrics: WingWindowMetrics,
+    tracker: WingWindowTracker,
+    req_left_logical: f64,
+    req_right_logical: f64,
+) -> WingFramePlan {
+    let WingWindowMetrics {
+        current_x,
+        current_width,
+        scale,
+        monitor_bounds,
+    } = metrics;
+    let safe_scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let mut new_left = if req_left_logical.is_finite() {
+        req_left_logical.clamp(0.0, MAX_WING_WIDTH_LOGICAL)
+    } else {
+        0.0
+    };
+    let mut new_right = if req_right_logical.is_finite() {
+        req_right_logical.clamp(0.0, MAX_WING_WIDTH_LOGICAL)
+    } else {
+        0.0
+    };
+
+    let prev_left_phys = (tracker.applied_left * safe_scale).round() as i32;
+    let prev_right_phys = (tracker.applied_right * safe_scale).round() as i32;
+    let mut new_left_phys = (new_left * safe_scale).round() as i32;
+    let mut new_right_phys = (new_right * safe_scale).round() as i32;
+    let min_sheet_phys = (MIN_SHEET_WIDTH_LOGICAL * safe_scale).round().max(1.0) as i32;
+    let base_sheet_phys = ((current_width as i32) - prev_left_phys - prev_right_phys).max(min_sheet_phys);
+    let mut target_width_i32 = base_sheet_phys + new_left_phys + new_right_phys;
+
+    let mut fits = true;
+    if let Some((_, mon_w)) = monitor_bounds {
+        if (new_left_phys > 0 || new_right_phys > 0) && target_width_i32 > mon_w as i32 {
+            fits = false;
+            new_left = 0.0;
+            new_right = 0.0;
+            new_left_phys = 0;
+            new_right_phys = 0;
+            target_width_i32 = base_sheet_phys;
+        }
+    }
+
+    let delta_left = new_left_phys - prev_left_phys;
+    let all_closed = new_left_phys == 0 && new_right_phys == 0;
+    let desired_x = if all_closed {
+        current_x - delta_left - tracker.nudge_x_phys
+    } else {
+        current_x - delta_left
+    };
+
+    let (target_x, next_nudge) = if let Some((mon_x, mon_w)) = monitor_bounds {
+        let min_x = mon_x;
+        let max_x = (mon_x + mon_w as i32 - target_width_i32).max(min_x);
+        let clamped_x = desired_x.clamp(min_x, max_x);
+        let nudge = if all_closed {
+            0
+        } else {
+            tracker.nudge_x_phys + (clamped_x - desired_x)
+        };
+        (clamped_x, nudge)
+    } else {
+        (desired_x, if all_closed { 0 } else { tracker.nudge_x_phys })
+    };
+
+    WingFramePlan {
+        fits,
+        target_x,
+        target_width: target_width_i32.max(1) as u32,
+        min_width_logical: MIN_SHEET_WIDTH_LOGICAL + new_left + new_right,
+        next_tracker: WingWindowTracker {
+            applied_left: new_left,
+            applied_right: new_right,
+            nudge_x_phys: next_nudge,
+        },
+    }
+}
+
+#[tauri::command]
+fn set_side_wings_layout(
+    window: WebviewWindow,
+    state: State<'_, SideWingsState>,
+    left_width: f64,
+    right_width: f64,
+) -> Result<SideWingsLayoutResult, String> {
+    if window.is_fullscreen().unwrap_or(false) && (left_width > 0.0 || right_width > 0.0) {
+        return Ok(SideWingsLayoutResult { fits: false });
+    }
+
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let pos = window
+        .outer_position()
+        .map_err(|e| format!("Failed to read window position: {e}"))?;
+    let size = window
+        .inner_size()
+        .map_err(|e| format!("Failed to read window size: {e}"))?;
+    let monitor_bounds = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| (m.position().x, m.size().width));
+
+    let current_tracker = {
+        let guard = state
+            .tracker
+            .lock()
+            .map_err(|_| "Failed to lock wing layout state".to_string())?;
+        *guard
+    };
+
+    let plan = compute_wing_window_frame(
+        WingWindowMetrics {
+            current_x: pos.x,
+            current_width: size.width,
+            scale,
+            monitor_bounds,
+        },
+        current_tracker,
+        left_width,
+        right_width,
+    );
+
+    if plan.target_width != size.width || plan.target_x != pos.x {
+        state.applying.store(true, Ordering::SeqCst);
+        let min_size = Some(Size::Logical(LogicalSize::new(
+            plan.min_width_logical,
+            MIN_SHEET_HEIGHT_LOGICAL,
+        )));
+        let target_size = Size::Physical(PhysicalSize::new(plan.target_width, size.height));
+        let target_pos = Position::Physical(PhysicalPosition::new(plan.target_x, pos.y));
+
+        let res = if plan.target_width <= size.width {
+            window
+                .set_min_size(min_size)
+                .and_then(|_| window.set_size(target_size))
+                .and_then(|_| window.set_position(target_pos))
+        } else {
+            window
+                .set_size(target_size)
+                .and_then(|_| window.set_position(target_pos))
+                .and_then(|_| window.set_min_size(min_size))
+        };
+        state.applying.store(false, Ordering::SeqCst);
+        res.map_err(|e| format!("Failed to update window frame: {e}"))?;
+    }
+
+    if let Ok(mut guard) = state.tracker.lock() {
+        *guard = plan.next_tracker;
+    }
+
+    Ok(SideWingsLayoutResult { fits: plan.fits })
+}
+
 fn parse_menu_bar_pref(raw: &str) -> bool {
     !matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off")
 }
@@ -236,6 +437,7 @@ pub fn run() {
         .setup(|app| {
             let initial_visible = read_menu_bar_pref(app.handle());
             app.manage(MenuBarState(AtomicBool::new(initial_visible)));
+            app.manage(SideWingsState::default());
             if initial_visible {
                 ensure_tray_icon(app.handle())?;
             }
@@ -243,23 +445,35 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    let keep_in_menu_bar = window
-                        .app_handle()
-                        .state::<MenuBarState>()
-                        .0
-                        .load(Ordering::SeqCst);
-                    if keep_in_menu_bar {
-                        api.prevent_close();
-                        let _ = window.hide();
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        let keep_in_menu_bar = window
+                            .app_handle()
+                            .state::<MenuBarState>()
+                            .0
+                            .load(Ordering::SeqCst);
+                        if keep_in_menu_bar {
+                            api.prevent_close();
+                            let _ = window.hide();
+                        }
                     }
+                    WindowEvent::Moved(_) => {
+                        let wings = window.app_handle().state::<SideWingsState>();
+                        if !wings.applying.load(Ordering::SeqCst) {
+                            if let Ok(mut tracker) = wings.tracker.try_lock() {
+                                tracker.nudge_x_phys = 0;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
             save_export_file,
             open_release_page,
-            set_menu_bar_icon_visible
+            set_menu_bar_icon_visible,
+            set_side_wings_layout
         ])
         .build(tauri::generate_context!())
         .expect("error while building on/c application");
@@ -278,8 +492,133 @@ pub fn run() {
 mod tests {
     use super::{
         RELEASES_LATEST_URL, TRAY_ICON_ALPHA, TRAY_ICON_HEIGHT, TRAY_ICON_WIDTH,
-        build_release_page_url, build_tray_icon_image, parse_menu_bar_pref, sanitize_export_parts,
+        WingWindowMetrics, WingWindowTracker, build_release_page_url, build_tray_icon_image,
+        compute_wing_window_frame, parse_menu_bar_pref, sanitize_export_parts,
     };
+
+    #[test]
+    fn left_wing_expands_and_restores_anchored_sheet_on_retina() {
+        let scale = 2.0;
+        let monitor = Some((0, 2880));
+        // Sheet at logical x=500, w=490 -> physical x=1000, w=980
+        let open_plan = compute_wing_window_frame(
+            WingWindowMetrics {
+                current_x: 1000,
+                current_width: 980,
+                scale,
+                monitor_bounds: monitor,
+            },
+            WingWindowTracker::default(),
+            250.0,
+            0.0,
+        );
+        assert!(open_plan.fits);
+        assert_eq!(open_plan.target_x, 500);
+        assert_eq!(open_plan.target_width, 1480);
+        assert_eq!(open_plan.min_width_logical, 630.0);
+
+        let close_plan = compute_wing_window_frame(
+            WingWindowMetrics {
+                current_x: open_plan.target_x,
+                current_width: open_plan.target_width,
+                scale,
+                monitor_bounds: monitor,
+            },
+            open_plan.next_tracker,
+            0.0,
+            0.0,
+        );
+        assert!(close_plan.fits);
+        assert_eq!(close_plan.target_x, 1000);
+        assert_eq!(close_plan.target_width, 980);
+        assert_eq!(close_plan.min_width_logical, 380.0);
+    }
+
+    #[test]
+    fn right_wing_expands_without_moving_x() {
+        let plan = compute_wing_window_frame(
+            WingWindowMetrics {
+                current_x: 400,
+                current_width: 490,
+                scale: 1.0,
+                monitor_bounds: Some((0, 1440)),
+            },
+            WingWindowTracker::default(),
+            0.0,
+            278.0,
+        );
+        assert!(plan.fits);
+        assert_eq!(plan.target_x, 400);
+        assert_eq!(plan.target_width, 768);
+    }
+
+    #[test]
+    fn clamps_to_left_monitor_edge_and_restores_origin_unless_dragged() {
+        let open_plan = compute_wing_window_frame(
+            WingWindowMetrics {
+                current_x: 40,
+                current_width: 490,
+                scale: 1.0,
+                monitor_bounds: Some((0, 1440)),
+            },
+            WingWindowTracker::default(),
+            250.0,
+            0.0,
+        );
+        assert!(open_plan.fits);
+        assert_eq!(open_plan.target_x, 0);
+        assert_eq!(open_plan.target_width, 740);
+        assert_eq!(open_plan.next_tracker.nudge_x_phys, 210);
+
+        // Closing without user drag restores x=40
+        let close_plan = compute_wing_window_frame(
+            WingWindowMetrics {
+                current_x: open_plan.target_x,
+                current_width: open_plan.target_width,
+                scale: 1.0,
+                monitor_bounds: Some((0, 1440)),
+            },
+            open_plan.next_tracker,
+            0.0,
+            0.0,
+        );
+        assert_eq!(close_plan.target_x, 40);
+        assert_eq!(close_plan.target_width, 490);
+
+        // If user dragged window to x=300 (clearing nudge_x_phys), closing keeps sheet anchored at 550
+        let mut dragged_tracker = open_plan.next_tracker;
+        dragged_tracker.nudge_x_phys = 0;
+        let dragged_close = compute_wing_window_frame(
+            WingWindowMetrics {
+                current_x: 300,
+                current_width: 740,
+                scale: 1.0,
+                monitor_bounds: Some((0, 1440)),
+            },
+            dragged_tracker,
+            0.0,
+            0.0,
+        );
+        assert_eq!(dragged_close.target_x, 550);
+        assert_eq!(dragged_close.target_width, 490);
+    }
+
+    #[test]
+    fn returns_fits_false_when_monitor_too_narrow() {
+        let plan = compute_wing_window_frame(
+            WingWindowMetrics {
+                current_x: 20,
+                current_width: 490,
+                scale: 1.0,
+                monitor_bounds: Some((0, 640)),
+            },
+            WingWindowTracker::default(),
+            250.0,
+            0.0,
+        );
+        assert!(!plan.fits);
+        assert_eq!(plan.target_width, 490);
+    }
 
     #[test]
     fn tray_template_icon_decodes_cleanly() {

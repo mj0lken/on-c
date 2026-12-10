@@ -75,11 +75,13 @@ export const TutorialCursor: React.FC<TutorialCursorProps> = ({ cursor, scopeRef
       requestAnimationFrame(computeCoords);
     });
     const delayed = window.setTimeout(computeCoords, 120);
+    const settled = window.setTimeout(computeCoords, 270);
 
     if (!cursor.visible) {
       return () => {
         cancelAnimationFrame(raf1);
         window.clearTimeout(delayed);
+        window.clearTimeout(settled);
       };
     }
 
@@ -89,10 +91,11 @@ export const TutorialCursor: React.FC<TutorialCursorProps> = ({ cursor, scopeRef
     return () => {
       cancelAnimationFrame(raf1);
       window.clearTimeout(delayed);
+      window.clearTimeout(settled);
       window.removeEventListener('scroll', onViewportChange, { capture: true });
       window.removeEventListener('resize', onViewportChange);
     };
-  }, [computeCoords, cursor.visible, cursor.topLayerBumpSeq]);
+  }, [computeCoords, cursor.visible, cursor.topLayerBumpSeq, cursor.clickSeq]);
 
   // Highlight clicked button briefly right as the tutorial cursor presses down
   useEffect(() => {

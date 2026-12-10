@@ -1,4 +1,14 @@
-import React, { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { UNIT_CATEGORIES, UNIT_LIST_PUBLIC, unitDisplayName } from '../engine/units';
 import { CURRENCIES } from '../engine/currencies';
 import { useToolbarFocusFallback } from '../hooks/useToolbarFocusFallback';
@@ -20,8 +30,10 @@ const CATEGORIES: Array<{ id: CategoryId; label: string; example: string }> = [
   { id: 'currency', label: 'Currencies', example: '200 SEK in USD' },
 ];
 
-const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label])) as Record<CategoryId, string>;
-
+const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label])) as Record<
+  CategoryId,
+  string
+>;
 
 const BASE_ENTRIES: UnitEntry[] = [
   { key: 'hex', symbol: 'hex', name: 'Hexadecimal', aliases: '0xFF · in hex', category: 'bases' },
@@ -35,7 +47,9 @@ const buildEntries = (): UnitEntry[] => [
       key: `${cat.id}-${u.id}`,
       symbol: u.symbol,
       name: unitDisplayName(u),
-      aliases: [...new Set(u.aliases.filter((a) => a !== u.symbol && a.length <= 12))].slice(0, 4).join(', '),
+      aliases: [...new Set(u.aliases.filter((a) => a !== u.symbol && a.length <= 12))]
+        .slice(0, 4)
+        .join(', '),
       category: cat.id as CategoryId,
     }))
   ),
@@ -49,48 +63,71 @@ const buildEntries = (): UnitEntry[] => [
   })),
 ];
 
-/** `/units` reference: searchable, category-filtered list of every convertible unit; click copies the symbol. */
+/** `/units` reference: searchable, category-filtered list of convertible units; click inserts at cursor, copy icon copies. */
 export interface UnitsMenuHandle {
   open: () => void;
+  close: () => void;
 }
 
 interface UnitsMenuProps {
+  isOpen: boolean;
+  placement: 'wing' | 'tray';
+  portalTarget: HTMLElement | null;
+  onOpenChange: (open: boolean) => void;
+  onInsertUnit: (unitSymbol: string) => void;
   onRestoreSheetFocus?: () => void;
 }
 
 export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
-  ({ onRestoreSheetFocus }, ref) => {
+  ({ isOpen, placement, portalTarget, onOpenChange, onInsertUnit, onRestoreSheetFocus }, ref) => {
     const uid = useId().replace(/:/g, '');
-    const popoverId = `units-menu-${uid}`;
-    const btnRef = useRef<HTMLButtonElement>(null);
-    const popoverRef = useRef<HTMLDivElement>(null);
+    const panelId = `units-menu-${uid}`;
     const searchInputRef = useRef<HTMLInputElement>(null);
     const chipsRef = useRef<HTMLDivElement>(null);
+    const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
     const copiedTimerRef = useRef<number | undefined>(undefined);
-    const openedProgrammaticallyRef = useRef(false);
-    const [isOpen, setIsOpen] = useState(false);
+    const wasOpenRef = useRef(false);
+
     const [query, setQuery] = useState('');
     const [active, setActive] = useState<CategoryId | null>(null);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const [openCount, setOpenCount] = useState(0);
 
     useToolbarFocusFallback(chipsRef, 'button.topic-chip');
-    useHorizontalScrollFade(chipsRef, isOpen, openCount);
+    useHorizontalScrollFade(chipsRef, isOpen && Boolean(portalTarget), `${openCount}-${placement}`);
 
-    useImperativeHandle(ref, () => ({
-      open: () => {
-        const pop = popoverRef.current;
-        if (!pop || pop.matches(':popover-open')) return;
-        openedProgrammaticallyRef.current = true;
-        try {
-          (pop as HTMLElement & { showPopover: (o?: { source?: HTMLElement }) => void }).showPopover(
-            btnRef.current ? { source: btnRef.current } : undefined
-          );
-        } catch {
-          pop.showPopover();
+    const focusSearchInput = useCallback(() => {
+      requestAnimationFrame(() => {
+        if (searchInputRef.current) {
+          searchInputRef.current.focus({ preventScroll: true });
+        } else {
+          requestAnimationFrame(() => {
+            searchInputRef.current?.focus({ preventScroll: true });
+          });
         }
-      },
-    }));
+      });
+    }, []);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        open: () => {
+          if (!isOpen) {
+            setQuery('');
+            setOpenCount((n) => n + 1);
+            onOpenChange(true);
+          } else {
+            focusSearchInput();
+          }
+        },
+        close: () => {
+          if (isOpen) {
+            onOpenChange(false);
+          }
+        },
+      }),
+      [isOpen, onOpenChange, focusSearchInput]
+    );
 
     // Currencies are registered at runtime by the FX feed, so rebuild when opened.
     const entries = useMemo(buildEntries, [openCount]);
@@ -108,41 +145,30 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
     useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
 
     useEffect(() => {
-      const pop = popoverRef.current;
-      const btn = btnRef.current;
-      if (!pop || !btn) return;
-      const onToggle = (ev: Event) => {
-        const openNow = (ev as ToggleEvent).newState === 'open';
-        setIsOpen(openNow);
-        if (openNow) {
-          setQuery('');
-          setOpenCount((n) => n + 1);
-          requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
-        } else {
-          const shouldRestore = openedProgrammaticallyRef.current;
-          openedProgrammaticallyRef.current = false;
-          if (shouldRestore) {
-            requestAnimationFrame(() => onRestoreSheetFocus?.());
-          }
+      if (isOpen && !wasOpenRef.current) {
+        setQuery('');
+        setOpenCount((n) => n + 1);
+        if (portalTarget) {
+          focusSearchInput();
         }
-      };
-      pop.addEventListener('toggle', onToggle);
-      return () => pop.removeEventListener('toggle', onToggle);
-    }, [onRestoreSheetFocus]);
+      }
+      wasOpenRef.current = isOpen;
+    }, [isOpen, portalTarget, focusSearchInput]);
 
-    const handleCloseButtonClick = () => {
-      const pop = popoverRef.current;
-      const restoreSheet = openedProgrammaticallyRef.current;
-      if (pop?.matches(':popover-open')) {
-        try {
-          pop.hidePopover();
-        } catch {
-          // Ignore if already hidden
-        }
+    const handleToggleButtonClick = () => {
+      if (isOpen) {
+        onOpenChange(false);
+        requestAnimationFrame(() => onRestoreSheetFocus?.());
+      } else {
+        setQuery('');
+        setOpenCount((n) => n + 1);
+        onOpenChange(true);
       }
-      if (!restoreSheet) {
-        requestAnimationFrame(() => btnRef.current?.focus({ preventScroll: true }));
-      }
+    };
+
+    const handleCloseAndRestoreFocus = () => {
+      onOpenChange(false);
+      requestAnimationFrame(() => onRestoreSheetFocus?.());
     };
 
     const copy = async (entry: UnitEntry) => {
@@ -158,31 +184,39 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
 
     const activeMeta = CATEGORIES.find((c) => c.id === active);
 
-    return (
-      <>
-        <button
-          ref={btnRef}
-          type="button"
-          className="sym-btn sym-more-btn"
-          title="Units you can convert between (/units)"
-          aria-label="/units — Browse convertible units"
-          aria-expanded={isOpen}
-          popoverTarget={popoverId}
-        >
-          /units
-        </button>
-        <div
-          ref={popoverRef}
-          id={popoverId}
-          className="symbol-more-popover units-menu-popover"
+    const panel =
+      isOpen && portalTarget ? (
+        <aside
+          id={panelId}
+          className={`${
+            placement === 'wing' ? 'calc-side-wing calc-wing-right' : 'calc-bottom-tray'
+          } units-panel`}
           aria-label="Convertible units"
-          {...({ popover: 'auto' } as React.HTMLAttributes<HTMLDivElement>)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              handleCloseAndRestoreFocus();
+            }
+          }}
         >
           <div className="symbol-search-bar">
             <search className="symbol-search-box">
-              <svg className="symbol-search-icon" width="12" height="12" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <svg
+                className="symbol-search-icon"
+                width="12"
+                height="12"
+                viewBox="0 0 20 20"
+                fill="none"
+                aria-hidden="true"
+              >
                 <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.8" />
-                <path d="M13.5 13.5L17 17" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                <path
+                  d="M13.5 13.5L17 17"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
               </svg>
               <input
                 ref={searchInputRef}
@@ -194,6 +228,15 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
                 aria-label="Search units"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filtered.length > 0) {
+                    e.preventDefault();
+                    onInsertUnit(filtered[0].symbol);
+                  } else if (e.key === 'ArrowDown' && filtered.length > 0) {
+                    e.preventDefault();
+                    itemRefs.current[0]?.focus({ preventScroll: true });
+                  }
+                }}
               />
               {query.length > 0 && (
                 <button
@@ -221,7 +264,7 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
               type="button"
               className="icon-btn popover-close-btn"
               aria-label="Close units"
-              onClick={handleCloseButtonClick}
+              onClick={handleCloseAndRestoreFocus}
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path
@@ -234,94 +277,176 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
             </button>
           </div>
 
-        <div
-          ref={chipsRef}
-          className="help-topics-bar units-topics-bar"
-          role="toolbar"
-          aria-label="Unit categories"
-          {...({ focusgroup: 'toolbar wrap' } as React.HTMLAttributes<HTMLDivElement>)}
-        >
-          <button
-            type="button"
-            className="topic-chip"
-            aria-pressed={active === null}
-            onClick={(e) => {
-              setActive(null);
-              e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-            }}
+          <div
+            ref={chipsRef}
+            className="help-topics-bar units-topics-bar"
+            role="toolbar"
+            aria-label="Unit categories"
+            {...({ focusgroup: 'toolbar wrap' } as React.HTMLAttributes<HTMLDivElement>)}
           >
-            All
-          </button>
-          {CATEGORIES.map((c) => (
             <button
-              key={c.id}
               type="button"
-              className={`topic-chip units-chip tok-unit-${c.id}`}
-              aria-pressed={active === c.id}
-              title={`e.g. ${c.example}`}
+              className="topic-chip"
+              aria-pressed={active === null}
               onClick={(e) => {
-                setActive(active === c.id ? null : c.id);
+                setActive(null);
                 e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
               }}
             >
-              {c.label}
+              All
             </button>
-          ))}
-        </div>
-
-        {activeMeta && (
-          <div className="units-hint">
-            Converts within {activeMeta.label.toLowerCase()} · e.g. <code>{activeMeta.example}</code>
+            {CATEGORIES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={`topic-chip units-chip tok-unit-${c.id}`}
+                aria-pressed={active === c.id}
+                title={`e.g. ${c.example}`}
+                onClick={(e) => {
+                  setActive(active === c.id ? null : c.id);
+                  e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }}
+              >
+                {c.label}
+              </button>
+            ))}
           </div>
-        )}
 
-        <ul className="symbol-list units-list" aria-label="Units">
-          {filtered.length === 0 ? (
-            <li className="symbol-empty">No matching unit</li>
-          ) : (
-            filtered.map((e, i) => {
-              const groupStart = !active && !query && (i === 0 || filtered[i - 1].category !== e.category);
-              return (
-                <React.Fragment key={e.key}>
-                  {groupStart && (
-                    <li className={`units-group-label tok-unit-${e.category}`} aria-hidden="true">
-                      {CATEGORY_LABEL[e.category]}
-                    </li>
-                  )}
-                  <li>
-                    <button
-                      type="button"
-                      className="symbol-list-item copy-row"
-                      title={`Copy ${e.symbol}`}
-                      onClick={() => void copy(e)}
-                    >
-                      <span className={`symbol-item-glyph units-glyph tok-unit-${e.category}`}>{e.symbol}</span>
-                      <span className="symbol-item-name">
-                        {e.name}
-                        {e.aliases && <span className="units-aliases"> · {e.aliases}</span>}
-                      </span>
-                      <span className="symbol-item-example copy-ticker">
-                        {copiedKey === e.key ? 'Copied' : CATEGORY_LABEL[e.category]}
-                        <svg className="copy-icon" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          {activeMeta && (
+            <div className="units-hint">
+              Converts within {activeMeta.label.toLowerCase()} · e.g.{' '}
+              <code>{activeMeta.example}</code>
+            </div>
+          )}
+
+          <ul className="symbol-list units-list" aria-label="Units">
+            {filtered.length === 0 ? (
+              <li className="symbol-empty">No matching unit</li>
+            ) : (
+              filtered.map((e, i) => {
+                const groupStart =
+                  !active && !query && (i === 0 || filtered[i - 1].category !== e.category);
+                return (
+                  <React.Fragment key={e.key}>
+                    {groupStart && (
+                      <li
+                        className={`units-group-label tok-unit-${e.category}`}
+                        aria-hidden="true"
+                      >
+                        {CATEGORY_LABEL[e.category]}
+                      </li>
+                    )}
+                    <li className="units-row-item">
+                      <button
+                        ref={(el) => {
+                          itemRefs.current[i] = el;
+                        }}
+                        type="button"
+                        className="symbol-list-item unit-insert-btn"
+                        title={`Insert ${e.symbol}`}
+                        onMouseDown={(ev) => ev.preventDefault()}
+                        onClick={(ev) => {
+                          if (ev.altKey) {
+                            void copy(e);
+                            return;
+                          }
+                          onInsertUnit(e.symbol);
+                        }}
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'ArrowDown') {
+                            ev.preventDefault();
+                            itemRefs.current[Math.min(i + 1, filtered.length - 1)]?.focus({
+                              preventScroll: true,
+                            });
+                          } else if (ev.key === 'ArrowUp') {
+                            ev.preventDefault();
+                            if (i === 0) searchInputRef.current?.focus({ preventScroll: true });
+                            else itemRefs.current[i - 1]?.focus({ preventScroll: true });
+                          }
+                        }}
+                      >
+                        <span className={`symbol-item-glyph units-glyph tok-unit-${e.category}`}>
+                          {e.symbol}
+                        </span>
+                        <span className="symbol-item-name">
+                          {e.name}
+                          {e.aliases && <span className="units-aliases"> · {e.aliases}</span>}
+                        </span>
+                        {copiedKey === e.key && (
+                          <span className="symbol-item-example unit-copied-badge">Copied</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className={`unit-copy-btn${copiedKey === e.key ? ' is-copied' : ''}`}
+                        aria-label={`Copy ${e.symbol}`}
+                        title={`Copy ${e.symbol}`}
+                        onMouseDown={(ev) => ev.preventDefault()}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          void copy(e);
+                        }}
+                      >
+                        <svg
+                          width="11"
+                          height="11"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
                           {copiedKey === e.key ? (
-                            <path d="M3 8.5l3 3 7-7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                            <path
+                              d="M3 8.5l3 3 7-7"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
                           ) : (
                             <>
-                              <rect x="5" y="5" width="8.5" height="8.5" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
-                              <path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5" stroke="currentColor" strokeWidth="1.4" />
+                              <rect
+                                x="5"
+                                y="5"
+                                width="8.5"
+                                height="8.5"
+                                rx="1.5"
+                                stroke="currentColor"
+                                strokeWidth="1.4"
+                              />
+                              <path
+                                d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"
+                                stroke="currentColor"
+                                strokeWidth="1.4"
+                              />
                             </>
                           )}
                         </svg>
-                      </span>
-                    </button>
-                  </li>
-                </React.Fragment>
-              );
-            })
-          )}
-        </ul>
-      </div>
-    </>
-  );
-});
+                      </button>
+                    </li>
+                  </React.Fragment>
+                );
+              })
+            )}
+          </ul>
+        </aside>
+      ) : null;
+
+    return (
+      <>
+        <button
+          type="button"
+          className="sym-btn sym-more-btn"
+          title="Units you can convert between (/units)"
+          aria-label="/units — Browse convertible units"
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? panelId : undefined}
+          onClick={handleToggleButtonClick}
+        >
+          /units
+        </button>
+        {panel && portalTarget ? createPortal(panel, portalTarget) : null}
+      </>
+    );
+  }
+);
 UnitsMenu.displayName = 'UnitsMenu';
