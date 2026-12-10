@@ -218,7 +218,7 @@ jobs:
           COPYFILE_DISABLE=1 tar -czf "$TARBALL" -C build on-c.app
           TAURI_SIGNING_PRIVATE_KEY="$(printf '%s' "$SIGNING_KEY_CONTENT" | tr -d '\r\n')" \
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
-            node ./node_modules/@tauri-apps/cli/tauri.js signer sign \
+            npx tauri signer sign \
             --app-version "$VERSION" \
             "$TARBALL" >/dev/null
           test -s "$TARBALL_SIG"

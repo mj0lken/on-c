@@ -168,7 +168,7 @@ if $LOCAL_PUBLISH || ($DRY_RUN && [[ -f "$SIGNING_KEY" ]]); then
   rm -f "$TARBALL" "$TARBALL_SIG" "$MANIFEST"
   COPYFILE_DISABLE=1 tar -czf "$TARBALL" -C build on-c.app
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
-    node ./node_modules/@tauri-apps/cli/tauri.js signer sign \
+    npx tauri signer sign \
     -f "$SIGNING_KEY" \
     --app-version "$VERSION" \
     "$TARBALL" >/dev/null
