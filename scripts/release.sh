@@ -128,38 +128,70 @@ elif $DRY_RUN; then
 fi
 
 step "Writing release notes"
+CURATED_BODY_FILE=""
 if [[ -n "$NOTES_FILE" ]]; then
-  cp "$NOTES_FILE" "$WORK/notes.md" && mv "$WORK/notes.md" "$NOTES_PATH"
+  CURATED_BODY_FILE="$NOTES_FILE"
+elif [[ -f "docs/releases/$TAG.md" ]]; then
+  CURATED_BODY_FILE="docs/releases/$TAG.md"
+fi
+
+append_release_footer() {
+  local target_file="$1"
+  if ! grep -q 'SHA-256 of ' "$target_file"; then
+    {
+      printf '\n'
+      printf '**Requirements:** Apple Silicon Mac, macOS 13 (Ventura) or later — or use the [live web app](https://mj0lken.github.io/on-c/) in any modern browser.\n\n'
+      printf '**Install or update:** Click the pulsing **↑** update icon in the **on/c** title bar to update in place, run `brew install --cask mj0lken/tap/on-c` (or `brew upgrade --cask on-c`), or unzip, drag **on-c.app** to Applications and open it. The app isn'\''t signed with a paid Apple Developer ID yet, so the first launch of a fresh download is blocked: click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**.\n\n'
+      printf 'SHA-256 of `%s`: `%s`\n' "$(basename "$ZIP")" "$SHA"
+    } >> "$target_file"
+  fi
+}
+
+if [[ -n "$CURATED_BODY_FILE" ]]; then
+  cp "$CURATED_BODY_FILE" "$WORK/notes.md" && mv "$WORK/notes.md" "$NOTES_PATH"
+  append_release_footer "$NOTES_PATH"
 else
   changes() {
     git log --no-merges --format='%s' "${PREVIOUS:+$PREVIOUS..}HEAD" \
       -- src src-tauri index.html package.json \
       | sed -nE "s/^$1(\([^)]*\))?: (.*)$/- \2/p"
   }
-  NEW=$(changes feat)
+  FEAT=$(changes feat)
   FIXED=$(changes fix)
+  PERF=$(changes perf)
+  SEC=$(changes security)
   MAINT=$(git log --no-merges --format='%s' "${PREVIOUS:+$PREVIOUS..}HEAD" \
-    | sed -nE 's/^(chore|ci|security|perf)(\([^)]*\))?: (.*)$/- \3/p')
+    | sed -nE 's/^(chore|ci)(\([^)]*\))?: (.*)$/- \3/p')
   {
-    if [[ -n "$NEW" ]]; then
-      printf "## What's new\n%s\n" "$NEW"
-      if [[ -n "$FIXED" ]]; then printf '\n## Fixes\n%s\n' "$FIXED"; fi
-    elif [[ -n "$FIXED" ]]; then
-      printf "## Fixes\n%s\n" "$FIXED"
-    elif [[ -n "$MAINT" ]]; then
-      printf "## What's new\n%s\n" "$MAINT"
-    else
-      printf "## What's new\n- Maintenance and polish\n"
+    WROTE_ANY=false
+    if [[ -n "$FEAT" ]]; then
+      printf '## UI & Features\n%s\n' "$FEAT"
+      WROTE_ANY=true
     fi
-    cat <<EOF
-
-**Requirements:** Apple Silicon Mac, macOS 13 (Ventura) or later — or use the [live web app](https://mj0lken.github.io/on-c/) in any modern browser.
-
-**Install or update:** Click the pulsing **↑** update icon in the **on/c** title bar to update in place, run \`brew install --cask mj0lken/tap/on-c\` (or \`brew upgrade --cask on-c\`), or unzip, drag **on-c.app** to Applications and open it. The app isn't signed with a paid Apple Developer ID yet, so the first launch of a fresh download is blocked: click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
-
-SHA-256 of \`$(basename "$ZIP")\`: \`$SHA\`
-EOF
+    if [[ -n "$FIXED" ]]; then
+      $WROTE_ANY && printf '\n'
+      printf '## Bug Fixes\n%s\n' "$FIXED"
+      WROTE_ANY=true
+    fi
+    if [[ -n "$PERF" ]]; then
+      $WROTE_ANY && printf '\n'
+      printf '## Performance Optimizations\n%s\n' "$PERF"
+      WROTE_ANY=true
+    fi
+    if [[ -n "$SEC" ]]; then
+      $WROTE_ANY && printf '\n'
+      printf '## Security Patches\n%s\n' "$SEC"
+      WROTE_ANY=true
+    fi
+    if ! $WROTE_ANY; then
+      if [[ -n "$MAINT" ]]; then
+        printf '## Maintenance\n%s\n' "$MAINT"
+      else
+        printf '## Maintenance\n- Maintenance and polish\n'
+      fi
+    fi
   } > "$NOTES_PATH"
+  append_release_footer "$NOTES_PATH"
 fi
 cat "$NOTES_PATH"
 
@@ -212,7 +244,14 @@ fi
 
 if ! $LOCAL_PUBLISH; then
   step "Tagging $TAG at ${TARGET:0:7} and triggering GitHub Actions release"
-  git tag -a "$TAG" "$TARGET" -m "on/c $VERSION"
+  if [[ -n "$CURATED_BODY_FILE" ]]; then
+    {
+      printf 'on/c %s\n\n' "$VERSION"
+      cat "$CURATED_BODY_FILE"
+    } | git tag -a --cleanup=verbatim "$TAG" "$TARGET" -F -
+  else
+    git tag -a "$TAG" "$TARGET" -m "on/c $VERSION"
+  fi
   git push origin "$TAG"
   step "Done"
   echo "Pushed $TAG — GitHub Actions will build, sign, publish the release, and update homebrew-tap:"
