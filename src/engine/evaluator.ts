@@ -268,12 +268,38 @@ export function evaluateSheet(
   let runningAns: CalcValue | null = null;
   let lastOutputRowIdx = -1;
 
+  // Maintain `forbiddenFutureVars` incrementally in O(1) amortized per row:
+  // a variable is forbidden at row `i` iff it is not yet in `activeVars` and its last definition is `>= i`.
+  const forbiddenFutureVars = new Set<string>(firstDefRowByVar.keys());
+  const varsEndingBeforeRow = new Map<number, string[]>();
+  for (const [varKey, lastIdx] of lastDefRowByVar.entries()) {
+    const expireRow = lastIdx + 1;
+    const list = varsEndingBeforeRow.get(expireRow);
+    if (list) {
+      list.push(varKey);
+    } else {
+      varsEndingBeforeRow.set(expireRow, [varKey]);
+    }
+  }
+
+  // Maintain current contiguous block values incrementally in O(1) per row.
+  let currentBlockValues: CalcValue[] = [];
+  const getBlockValues = (): CalcValue[] => currentBlockValues;
+
   for (let i = 0; i < rows.length; i++) {
+    const expiredVars = varsEndingBeforeRow.get(i);
+    if (expiredVars) {
+      for (const varKey of expiredVars) {
+        forbiddenFutureVars.delete(varKey);
+      }
+    }
+
     const row = rows[i];
     const raw = row.text;
     const trimmed = raw.trim();
 
     if (trimmed.length === 0) {
+      currentBlockValues = [];
       results.push({
         rowId: row.id,
         lineIndex: i,
@@ -321,6 +347,7 @@ export function evaluateSheet(
     }
 
     if (trimmed.startsWith('#')) {
+      currentBlockValues = [];
       results.push({
         rowId: row.id,
         lineIndex: i,
@@ -361,31 +388,6 @@ export function evaluateSheet(
         }
       }
     }
-
-    // Determine variables defined ONLY on current or future rows (`>= i`) and not yet in `activeVars`
-    const forbiddenFutureVars = new Set<string>();
-    for (const [varKey, firstIdx] of firstDefRowByVar.entries()) {
-      const hasEarlierDef = firstIdx < i && activeVars.has(varKey);
-      const lastIdx = lastDefRowByVar.get(varKey) ?? firstIdx;
-      if (!hasEarlierDef && lastIdx >= i) {
-        forbiddenFutureVars.add(varKey);
-      }
-    }
-
-    const getBlockValues = (): CalcValue[] => {
-      const block: CalcValue[] = [];
-      for (let k = i - 1; k >= 0; k--) {
-        const prevRow = results[k];
-        if (prevRow.kind === 'empty' || prevRow.kind === 'heading') {
-          break;
-        }
-        // `separator` (`---`) and `comment` (`//`) are purely visual and do not break or pollute the block
-        if (prevRow.value) {
-          block.unshift(prevRow.value);
-        }
-      }
-      return block;
-    };
 
     let evaluated: CalcValue | null = null;
     let refError: string | undefined;
@@ -438,18 +440,25 @@ export function evaluateSheet(
     if (evaluated) {
       runningAns = evaluated;
       lastOutputRowIdx = i;
+      currentBlockValues.push(evaluated);
 
       if (assignedVar) {
+        const lowerAssigned = assignedVar.toLowerCase();
         activeVars.set(assignedVar, evaluated);
-        activeVars.set(assignedVar.toLowerCase(), evaluated);
+        activeVars.set(lowerAssigned, evaluated);
+        forbiddenFutureVars.delete(assignedVar);
+        forbiddenFutureVars.delete(lowerAssigned);
         knownHighlightVars.add(assignedVar);
-        knownHighlightVars.add(assignedVar.toLowerCase());
+        knownHighlightVars.add(lowerAssigned);
       }
       if (row.autoVar) {
+        const lowerAuto = row.autoVar.toLowerCase();
         activeVars.set(row.autoVar, evaluated);
-        activeVars.set(row.autoVar.toLowerCase(), evaluated);
+        activeVars.set(lowerAuto, evaluated);
+        forbiddenFutureVars.delete(row.autoVar);
+        forbiddenFutureVars.delete(lowerAuto);
         knownHighlightVars.add(row.autoVar);
-        knownHighlightVars.add(row.autoVar.toLowerCase());
+        knownHighlightVars.add(lowerAuto);
       }
     }
 

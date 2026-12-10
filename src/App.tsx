@@ -1,5 +1,7 @@
 import React, {
+  Suspense,
   forwardRef,
+  lazy,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -55,11 +57,15 @@ import { computeSheetTotalText, evaluateSheet } from './engine/evaluator';
 import { TabBar } from './components/TabBar';
 import { CalculatorSheet, CalculatorSheetHandle } from './components/CalculatorSheet';
 import { SettingsBack } from './components/SettingsBack';
-import { HelpDialog, HelpDialogHandle } from './components/HelpDialog';
+import type { HelpDialogHandle } from './components/HelpDialog';
 import { SymbolToolbar, SymbolToolbarHandle } from './components/SymbolToolbar';
 import { UnitsMenu, UnitsMenuHandle } from './components/UnitsMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { useAppUpdater } from './hooks/useAppUpdater';
+
+const HelpDialog = lazy(() =>
+  import('./components/HelpDialog').then((m) => ({ default: m.HelpDialog }))
+);
 
 interface HistorySnapshot {
   rows: SheetRow[];
@@ -338,22 +344,40 @@ export const App = forwardRef<AppHandle, AppProps>(
     }, [isTauri, getTauriInvoke]);
 
     useEffect(() => {
-      if (typeof window === 'undefined') return;
-      const onResize = () => setViewportWidth(window.innerWidth);
+      if (typeof window === 'undefined' || isMacFixedCanvas) return;
+      let rafId: number | null = null;
+      const onResize = () => {
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          setViewportWidth(window.innerWidth);
+        });
+      };
       window.addEventListener('resize', onResize, { passive: true });
-      return () => window.removeEventListener('resize', onResize);
-    }, []);
+      return () => {
+        window.removeEventListener('resize', onResize);
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+      };
+    }, [isMacFixedCanvas]);
 
     useEffect(() => {
       const el = perspectiveRef.current;
       if (!el) return;
       setCardWidth(el.clientWidth || 490);
       if (typeof ResizeObserver === 'undefined') return;
+      let rafId: number | null = null;
       const ro = new ResizeObserver(() => {
-        setCardWidth(el.clientWidth || 490);
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          setCardWidth(el.clientWidth || 490);
+        });
       });
       ro.observe(el);
-      return () => ro.disconnect();
+      return () => {
+        ro.disconnect();
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+      };
     }, []);
 
     const wantChar = isCharOpen && !isFlipped;
@@ -1331,6 +1355,7 @@ export const App = forwardRef<AppHandle, AppProps>(
                 inert={!isFlipped}
               >
                 <SettingsBack
+                  isOpen={isFlipped}
                   settings={settings}
                   fxState={fxState}
                   isRefreshingFx={isRefreshingFx}
@@ -1370,15 +1395,17 @@ export const App = forwardRef<AppHandle, AppProps>(
             )}
 
             {/* Inline tour demo stays inside the card (positioned against .calc-perspective). */}
-            {isTourHelpMode && (
-              <HelpDialog
-                key="inline"
-                ref={helpDialogRef}
-                isOpen={isHelpOpen}
-                nonModalDemo={true}
-                onClose={closeHelp}
-                onInsertExample={handleInsertExample}
-              />
+            {isTourHelpMode && isHelpOpen && (
+              <Suspense fallback={null}>
+                <HelpDialog
+                  key="inline"
+                  ref={helpDialogRef}
+                  isOpen={isHelpOpen}
+                  nonModalDemo={true}
+                  onClose={closeHelp}
+                  onInsertExample={handleInsertExample}
+                />
+              </Suspense>
             )}
           </div>
 
@@ -1392,15 +1419,17 @@ export const App = forwardRef<AppHandle, AppProps>(
 
         {/* Manual modal help lives OUTSIDE .calc-perspective: WebKit (Tauri) fails to paint
             top-layer <dialog> content inside a `perspective` 3D context (only ::backdrop shows). */}
-        {!isTourHelpMode && (
-          <HelpDialog
-            key="modal"
-            ref={helpDialogRef}
-            isOpen={isHelpOpen}
-            nonModalDemo={false}
-            onClose={closeHelp}
-            onInsertExample={handleInsertExample}
-          />
+        {!isTourHelpMode && isHelpOpen && (
+          <Suspense fallback={null}>
+            <HelpDialog
+              key="modal"
+              ref={helpDialogRef}
+              isOpen={isHelpOpen}
+              nonModalDemo={false}
+              onClose={closeHelp}
+              onInsertExample={handleInsertExample}
+            />
+          </Suspense>
         )}
       </div>
     );

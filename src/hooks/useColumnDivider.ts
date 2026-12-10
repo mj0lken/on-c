@@ -54,7 +54,30 @@ export function useColumnDivider({
 
   const nearRef = useRef(false);
   const activeDragRef = useRef<ActiveDrag | null>(null);
+  const paneRectRef = useRef<{ right: number; width: number }>({ right: 0, width: 0 });
   const liveRatio = dragRatio ?? clampedRatio;
+
+  const refreshPaneRect = useCallback(() => {
+    const pane = paneRef.current;
+    if (!pane) return;
+    const rect = pane.getBoundingClientRect();
+    paneRectRef.current = { right: rect.right, width: rect.width };
+  }, [paneRef]);
+
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) return;
+    refreshPaneRect();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(refreshPaneRect) : null;
+    ro?.observe(pane);
+    window.addEventListener('resize', refreshPaneRect);
+    pane.addEventListener('pointerenter', refreshPaneRect);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', refreshPaneRect);
+      pane.removeEventListener('pointerenter', refreshPaneRect);
+    };
+  }, [paneRef, refreshPaneRect]);
 
   const setNear = useCallback((next: boolean) => {
     if (nearRef.current === next) return;
@@ -73,19 +96,21 @@ export function useColumnDivider({
   const onPanePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (disabled || isDragging) return;
-      const pane = paneRef.current;
-      if (!pane) return;
       const target = e.target;
       if (target instanceof Element && target.closest('.result-group')) {
         setNear(false);
         return;
       }
-      const rect = pane.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const dividerX = rect.right - rect.width * liveRatio;
+      let { right, width } = paneRectRef.current;
+      if (width <= 0) {
+        refreshPaneRect();
+        ({ right, width } = paneRectRef.current);
+      }
+      if (width <= 0) return;
+      const dividerX = right - width * liveRatio;
       setNear(Math.abs(e.clientX - dividerX) <= DIVIDER_PROXIMITY_PX);
     },
-    [disabled, isDragging, liveRatio, paneRef, setNear]
+    [disabled, isDragging, liveRatio, refreshPaneRect, setNear]
   );
 
   const onPanePointerLeave = useCallback(() => {

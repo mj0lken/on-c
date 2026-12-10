@@ -41,32 +41,37 @@ fn sanitize_export_parts(filename: &str) -> (String, &'static str) {
 }
 
 #[tauri::command]
-fn save_export_file(filename: String, content: String) -> Result<String, String> {
-    let (stem, ext) = sanitize_export_parts(&filename);
-    let safe_name = format!("{stem}.{ext}");
+async fn save_export_file(filename: String, content: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (stem, ext) = sanitize_export_parts(&filename);
+        let safe_name = format!("{stem}.{ext}");
 
-    let home = std::env::var("HOME").map_err(|_| "Could not resolve HOME directory".to_string())?;
-    let downloads_dir = PathBuf::from(&home).join("Downloads");
-    let target_dir = if downloads_dir.is_dir() {
-        downloads_dir
-    } else {
-        PathBuf::from(&home)
-    };
+        let home =
+            std::env::var("HOME").map_err(|_| "Could not resolve HOME directory".to_string())?;
+        let downloads_dir = PathBuf::from(&home).join("Downloads");
+        let target_dir = if downloads_dir.is_dir() {
+            downloads_dir
+        } else {
+            PathBuf::from(&home)
+        };
 
-    let mut candidate = target_dir.join(&safe_name);
-    let mut counter = 2u32;
-    while candidate.exists() && counter < 1000 {
-        candidate = target_dir.join(format!("{stem} ({counter}).{ext}"));
-        counter += 1;
-    }
+        let mut candidate = target_dir.join(&safe_name);
+        let mut counter = 2u32;
+        while candidate.exists() && counter < 1000 {
+            candidate = target_dir.join(format!("{stem} ({counter}).{ext}"));
+            counter += 1;
+        }
 
-    fs::write(&candidate, content.as_bytes()).map_err(|e| format!("Export failed: {e}"))?;
+        fs::write(&candidate, content.as_bytes()).map_err(|e| format!("Export failed: {e}"))?;
 
-    let final_name = candidate
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(&safe_name);
-    Ok(format!("~/Downloads/{final_name}"))
+        let final_name = candidate
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&safe_name);
+        Ok(format!("~/Downloads/{final_name}"))
+    })
+    .await
+    .map_err(|e| format!("Export task failed: {e}"))?
 }
 
 const RELEASES_BASE_URL: &str = "https://github.com/mj0lken/on-c/releases";
@@ -420,7 +425,7 @@ fn read_sheet_window_size(window: &WebviewWindow) -> Result<tauri::PhysicalSize<
 }
 
 #[tauri::command]
-fn set_side_wings_layout(
+async fn set_side_wings_layout(
     window: WebviewWindow,
     state: State<'_, SideWingsState>,
     left_width: f64,
@@ -571,7 +576,7 @@ fn ensure_tray_icon(app: &AppHandle) -> tauri::Result<TrayIcon> {
 }
 
 #[tauri::command]
-fn set_menu_bar_icon_visible(
+async fn set_menu_bar_icon_visible(
     app: AppHandle,
     state: State<'_, MenuBarState>,
     visible: bool,
@@ -596,21 +601,25 @@ fn set_menu_bar_icon_visible(
 }
 
 #[tauri::command]
-fn open_release_page(version: Option<String>) -> Result<(), String> {
+async fn open_release_page(version: Option<String>) -> Result<(), String> {
     let url = build_release_page_url(version.as_deref());
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("/usr/bin/open")
-            .arg(&url)
-            .status()
-            .map_err(|e| format!("Failed to open browser: {e}"))
-            .and_then(|status| {
-                if status.success() {
-                    Ok(())
-                } else {
-                    Err("Failed to launch browser for release page".to_string())
-                }
-            })
+        tauri::async_runtime::spawn_blocking(move || {
+            std::process::Command::new("/usr/bin/open")
+                .arg(&url)
+                .status()
+                .map_err(|e| format!("Failed to open browser: {e}"))
+                .and_then(|status| {
+                    if status.success() {
+                        Ok(())
+                    } else {
+                        Err("Failed to launch browser for release page".to_string())
+                    }
+                })
+        })
+        .await
+        .map_err(|e| format!("Failed to join browser launch task: {e}"))?
     }
     #[cfg(not(target_os = "macos"))]
     {

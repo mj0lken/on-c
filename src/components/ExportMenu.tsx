@@ -16,7 +16,7 @@ interface ExportMenuProps {
   onNotify: (message: string) => void;
 }
 
-export const ExportMenu: React.FC<ExportMenuProps> = ({
+export const ExportMenu: React.FC<ExportMenuProps> = React.memo(({
   tab,
   evaluatedRows,
   totalText,
@@ -404,4 +404,4 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
       </div>
     </>
   );
-};
+});

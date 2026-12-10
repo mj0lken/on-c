@@ -10,7 +10,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { UNIT_CATEGORIES, UNIT_LIST_PUBLIC, unitDisplayName } from '../engine/units';
-import { CURRENCIES } from '../engine/currencies';
+import { CURRENCIES, flushCurrencyMetadataEnrichment } from '../engine/currencies';
 import { useToolbarFocusFallback } from '../hooks/useToolbarFocusFallback';
 import { useHorizontalScrollFade } from '../hooks/useHorizontalScrollFade';
 
@@ -183,8 +183,13 @@ export const UnitsMenu = forwardRef<UnitsMenuHandle, UnitsMenuProps>(
       [isOpen, onOpenChange, focusSearchInput]
     );
 
-    // Currencies are registered at runtime by the FX feed, so rebuild when opened.
-    const entries = useMemo(buildEntries, [openCount]);
+    // Currencies are registered at runtime by the FX feed, so flush metadata & rebuild when opened.
+    const entries = useMemo(() => {
+      if (isOpen) {
+        flushCurrencyMetadataEnrichment();
+      }
+      return buildEntries();
+    }, [openCount, isOpen]);
 
     const filtered = useMemo(() => {
       const q = query.trim().toLowerCase();

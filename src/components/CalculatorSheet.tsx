@@ -686,41 +686,44 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
       return;
     }
 
-    const lineHeightPx = parseFloat(getComputedStyle(el).lineHeight) || 21;
-    const isWrappedRow = el.clientHeight > lineHeightPx * 1.6;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const approxLineHeightPx =
+        settings.fontSize === 'sm' ? 19 : settings.fontSize === 'lg' ? 24 : 21;
+      const isWrappedRow = el.clientHeight > approxLineHeightPx * 1.6;
 
-    if (e.key === 'ArrowUp' && rowIndex > 0 && (!isWrappedRow || (start === 0 && end === 0))) {
-      e.preventDefault();
-      const target = rows[rowIndex - 1];
-      const pos = Math.min(start, target.text.length);
-      pendingFocusRef.current = { rowId: target.id, start: pos, end: pos };
-      const input = inputRefs.current.get(target.id);
-      if (input) {
-        input.focus();
-        input.setSelectionRange(pos, pos);
-        setFocusedRowIndex(rowIndex - 1);
-        cursorRef.current = { rowIndex: rowIndex - 1, start: pos, end: pos };
-        pendingFocusRef.current = null;
+      if (e.key === 'ArrowUp' && rowIndex > 0 && (!isWrappedRow || (start === 0 && end === 0))) {
+        e.preventDefault();
+        const target = rows[rowIndex - 1];
+        const pos = Math.min(start, target.text.length);
+        pendingFocusRef.current = { rowId: target.id, start: pos, end: pos };
+        const input = inputRefs.current.get(target.id);
+        if (input) {
+          input.focus();
+          input.setSelectionRange(pos, pos);
+          setFocusedRowIndex(rowIndex - 1);
+          cursorRef.current = { rowIndex: rowIndex - 1, start: pos, end: pos };
+          pendingFocusRef.current = null;
+        }
+        return;
       }
-      return;
-    }
 
-    if (
-      e.key === 'ArrowDown' &&
-      rowIndex < rows.length - 1 &&
-      (!isWrappedRow || (start === currentRow.text.length && end === currentRow.text.length))
-    ) {
-      e.preventDefault();
-      const target = rows[rowIndex + 1];
-      const pos = Math.min(start, target.text.length);
-      const input = inputRefs.current.get(target.id);
-      if (input) {
-        input.focus();
-        input.setSelectionRange(pos, pos);
-        setFocusedRowIndex(rowIndex + 1);
-        cursorRef.current = { rowIndex: rowIndex + 1, start: pos, end: pos };
+      if (
+        e.key === 'ArrowDown' &&
+        rowIndex < rows.length - 1 &&
+        (!isWrappedRow || (start === currentRow.text.length && end === currentRow.text.length))
+      ) {
+        e.preventDefault();
+        const target = rows[rowIndex + 1];
+        const pos = Math.min(start, target.text.length);
+        const input = inputRefs.current.get(target.id);
+        if (input) {
+          input.focus();
+          input.setSelectionRange(pos, pos);
+          setFocusedRowIndex(rowIndex + 1);
+          cursorRef.current = { rowIndex: rowIndex + 1, start: pos, end: pos };
+        }
+        return;
       }
-      return;
     }
 
     if (e.key === 'ArrowLeft' && start === 0 && end === 0 && rowIndex > 0) {

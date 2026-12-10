@@ -378,6 +378,17 @@ export const LandingPage: React.FC = () => {
     [isAppMode, appSize.width, appSize.height]
   );
 
+  const resizeRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resizeRafRef.current !== null) {
+        cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+    };
+  }, []);
+
   const handleResizePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const drag = resizeDragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
@@ -386,15 +397,29 @@ export const LandingPage: React.FC = () => {
     const dy = e.clientY - drag.startY;
     const next = clampAppSize(drag.startW + dx * 2, drag.startH + dy * 2);
     drag.latest = next;
-    setAppSize(next);
+    if (resizeRafRef.current === null) {
+      resizeRafRef.current = requestAnimationFrame(() => {
+        resizeRafRef.current = null;
+        const active = resizeDragRef.current;
+        const frame = calcFrameRef.current;
+        if (!active || !frame) return;
+        frame.style.setProperty('--app-card-w', `${active.latest.width}px`);
+        frame.style.setProperty('--app-card-h', `${active.latest.height}px`);
+      });
+    }
   }, []);
 
   const finishResizeDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const drag = resizeDragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
+    if (resizeRafRef.current !== null) {
+      cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = null;
+    }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    setAppSize(drag.latest);
     persistAppSize(drag.latest);
     resizeDragRef.current = null;
     setIsResizing(false);

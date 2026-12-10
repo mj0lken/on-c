@@ -2,12 +2,16 @@ import type { Temporal as TemporalNamespace } from 'temporal-polyfill';
 import { ArchivedTab, ArchiveRetentionDays, CalculatorTab } from '../types';
 import { isBareHeadingPrompt } from './tabNaming';
 
-function getTemporal(): typeof TemporalNamespace {
-  const T = (globalThis as unknown as { Temporal?: typeof TemporalNamespace }).Temporal;
-  if (!T) {
-    throw new Error('Temporal API is not initialized on globalThis.');
+function tryGetTemporal(): typeof TemporalNamespace | null {
+  return (globalThis as unknown as { Temporal?: typeof TemporalNamespace }).Temporal ?? null;
+}
+
+function getSystemTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
   }
-  return T;
 }
 
 export function isTabWorthArchiving(tab: CalculatorTab): boolean {
@@ -19,9 +23,9 @@ export function isTabWorthArchiving(tab: CalculatorTab): boolean {
 }
 
 export function createArchivedTab(tab: CalculatorTab, nowEpochMs?: number): ArchivedTab {
-  const T = getTemporal();
-  const tz = T.Now.timeZoneId();
-  const epochMs = nowEpochMs ?? T.Now.instant().epochMilliseconds;
+  const T = tryGetTemporal();
+  const tz = T ? T.Now.timeZoneId() : getSystemTimeZone();
+  const epochMs = nowEpochMs ?? (T ? T.Now.instant().epochMilliseconds : Date.now());
   return {
     archiveId: `arc-${epochMs.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     tab,
@@ -53,7 +57,43 @@ export function getArchiveStatusInfo(
   const nonEmptyLineCount = nonEmptyLines.length;
   const previewText = nonEmptyLines.slice(0, 2).join(' · ') || 'Empty sheet';
 
-  const T = getTemporal();
+  const T = tryGetTemporal();
+  if (!T) {
+    const nowMs = nowEpochMs ?? Date.now();
+    const expiresMs = entry.archivedAtEpochMs + retentionDays * 86_400_000;
+    const diffMs = expiresMs - nowMs;
+    if (diffMs <= 0) {
+      return {
+        isExpired: true,
+        remainingText: 'Expired',
+        isoRemaining: 'PT0M',
+        nonEmptyLineCount,
+        previewText,
+      };
+    }
+    const totalMinutes = Math.max(1, Math.floor(diffMs / 60_000));
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const minutes = totalMinutes % 60;
+    const remainingText =
+      days >= 1
+        ? `${days} ${days === 1 ? 'day' : 'days'} left`
+        : hours >= 1
+          ? `${hours} hr left`
+          : `${Math.max(1, minutes)} min left`;
+    const isoRemaining =
+      days >= 1
+        ? `P${days}DT${hours}H${minutes}M`
+        : `PT${hours}H${minutes}M`;
+    return {
+      isExpired: false,
+      remainingText,
+      isoRemaining,
+      nonEmptyLineCount,
+      previewText,
+    };
+  }
+
   const tz = entry.archivedTimeZone || T.Now.timeZoneId();
   const nowZdt =
     nowEpochMs !== undefined
@@ -101,6 +141,7 @@ export function pruneExpiredArchives(
   retentionDays: ArchiveRetentionDays,
   nowEpochMs?: number
 ): ArchivedTab[] {
+  if (archives.length === 0) return archives;
   return archives.filter(
     (entry) => !getArchiveStatusInfo(entry, retentionDays, nowEpochMs).isExpired
   );

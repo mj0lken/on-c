@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CURRENCIES, CurrencyInfo } from '../engine/currencies';
+import { CURRENCIES, CurrencyInfo, flushCurrencyMetadataEnrichment } from '../engine/currencies';
 
 /** Group 1: the big ones, with SEK at the bottom. */
 const MAJOR_CURRENCIES = ['USD', 'EUR', 'GBP', 'JPY', 'CNY', 'CHF', 'CAD', 'AUD', 'SEK'];
@@ -91,6 +91,7 @@ export const CurrencyBrowser: React.FC<CurrencyBrowserProps> = ({ id, value, onC
     if (!pop || !btn) return;
     const handleToggle = (ev: Event) => {
       if ((ev as ToggleEvent).newState !== 'open') return;
+      flushCurrencyMetadataEnrichment();
       setQuery('');
       setCatalogVersion((v) => v + 1);
       if (!CSS.supports('position-area', 'block-start')) {

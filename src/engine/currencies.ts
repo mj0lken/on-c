@@ -172,42 +172,90 @@ export function resolveCurrency(token: string, defaultCurrency = 'USD'): string 
 
 /** ISO codes added at runtime from the FX feed (not in the curated CURRENCIES table). */
 const DYNAMIC_CODES = new Set<string>();
+const PENDING_ENRICHMENT = new Set<string>();
+let enrichmentScheduled = false;
 
-export function isDynamicCurrency(token: string): boolean {
-  const upper = token.toUpperCase();
-  return token === upper && DYNAMIC_CODES.has(upper);
+function enrichCurrencyMetadata(code: string, names: Intl.DisplayNames | null): void {
+  const info = CURRENCIES[code];
+  if (!info) return;
+  let symbol = code;
+  let decimals = 2;
+  try {
+    const nf = new Intl.NumberFormat('en', {
+      style: 'currency',
+      currency: code,
+      currencyDisplay: 'narrowSymbol',
+    });
+    const part = nf.formatToParts(1).find((p) => p.type === 'currency')?.value;
+    if (part && !/^[A-Z]{3}$/.test(part) && !Object.hasOwn(SYMBOL_TO_CURRENCY, part)) {
+      symbol = part;
+    }
+    decimals = nf.resolvedOptions().maximumFractionDigits ?? 2;
+  } catch {
+    // Unknown to Intl: keep code as symbol
+  }
+  const name = names?.of(code);
+  info.symbol = symbol;
+  info.symbolPosition = symbol === code ? 'code' : 'prefix';
+  info.name = name && name !== code ? name : code;
+  info.decimals = decimals;
 }
 
-/** Adds every ISO code returned by the FX feed so all currencies are usable. */
-export function registerCurrencies(codes: Iterable<string>): void {
+/** Synchronously enriches any dynamic currencies still awaiting Intl display metadata. */
+export function flushCurrencyMetadataEnrichment(): void {
+  if (PENDING_ENRICHMENT.size === 0) return;
   let names: Intl.DisplayNames | null = null;
   try {
     names = new Intl.DisplayNames(['en'], { type: 'currency' });
   } catch {
     names = null;
   }
+  for (const code of PENDING_ENRICHMENT) {
+    enrichCurrencyMetadata(code, names);
+  }
+  PENDING_ENRICHMENT.clear();
+  enrichmentScheduled = false;
+}
+
+function scheduleCurrencyMetadataEnrichment(): void {
+  if (enrichmentScheduled || PENDING_ENRICHMENT.size === 0) return;
+  enrichmentScheduled = true;
+  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+    (
+      window as Window & {
+        requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback(() => flushCurrencyMetadataEnrichment(), { timeout: 1500 });
+  } else {
+    setTimeout(() => flushCurrencyMetadataEnrichment(), 0);
+  }
+}
+
+export function isDynamicCurrency(token: string): boolean {
+  const upper = token.toUpperCase();
+  return token === upper && DYNAMIC_CODES.has(upper);
+}
+
+/** Adds every ISO code returned by the FX feed so all currencies are usable immediately,
+ *  deferring expensive Intl.DisplayNames / Intl.NumberFormat metadata enrichment off the main startup path. */
+export function registerCurrencies(codes: Iterable<string>): void {
+  let added = false;
   for (const code of codes) {
-    if (!/^[A-Z]{3}$/.test(code) || CURRENCIES[code]) continue;
-    let symbol = code;
-    let decimals = 2;
-    try {
-      const nf = new Intl.NumberFormat('en', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' });
-      const part = nf.formatToParts(1).find((p) => p.type === 'currency')?.value;
-      if (part && !/^[A-Z]{3}$/.test(part) && !SYMBOL_TO_CURRENCY[part]) symbol = part;
-      decimals = nf.resolvedOptions().maximumFractionDigits ?? 2;
-    } catch {
-      // Unknown to Intl: keep code as symbol
-    }
-    const name = names?.of(code);
+    if (!/^[A-Z]{3}$/.test(code) || Object.hasOwn(CURRENCIES, code)) continue;
     CURRENCIES[code] = {
       code,
-      symbol,
-      symbolPosition: symbol === code ? 'code' : 'prefix',
-      name: name && name !== code ? name : code,
-      decimals,
+      symbol: code,
+      symbolPosition: 'code',
+      name: code,
+      decimals: 2,
       fallbackPerUsd: 1,
     };
     DYNAMIC_CODES.add(code);
+    PENDING_ENRICHMENT.add(code);
+    added = true;
+  }
+  if (added) {
+    scheduleCurrencyMetadataEnrichment();
   }
 }
 

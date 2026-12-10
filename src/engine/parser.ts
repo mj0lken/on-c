@@ -70,13 +70,27 @@ function normalizePhraseOperators(input: string): string {
     .replace(/(?<![A-Za-z_])m\/s(?![A-Za-z_])/gi, ' mps ');
 }
 
+const RE_HEX_STICKY = /0x([0-9a-fA-F_]+)/iy;
+const RE_BIN_STICKY = /0b([01_]+)/iy;
+const RE_OCT_STICKY = /0o([0-7_]+)/iy;
+const RE_NUM_STICKY =
+  /(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:_\d+)*(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/iy;
+const RE_MAG_SUFFIX_STICKY = /[kM]\b/y;
+const RE_MAG_UNIT_BLOCK_STICKY = /(?:km|kg|kb|kib|kph|kn|kt)\b/iy;
+const RE_AREA_SUPER_STICKY = /(?:mm|cm|m|km|in|ft)²/iy;
+const RE_WORD_STICKY = /[A-Za-z_\u03C0\u03C4\u03C6][A-Za-z0-9_]*/y;
+
+function matchSticky(re: RegExp, str: string, index: number): RegExpExecArray | null {
+  re.lastIndex = index;
+  return re.exec(str);
+}
+
 function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null {
   const src = normalizePhraseOperators(raw);
   const tokens: LexToken[] = [];
   let i = 0;
 
   while (i < src.length) {
-    const rest = src.slice(i);
     const ch = src[i];
 
     if (/\s/.test(ch)) {
@@ -87,7 +101,7 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     // Multi-char currency symbol
     let matchedSym = '';
     for (const sym of MULTI_CHAR_SYMS) {
-      if (rest.startsWith(sym)) {
+      if (src.startsWith(sym, i)) {
         matchedSym = sym;
         break;
       }
@@ -107,36 +121,35 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     }
 
     // Hex / Binary / Octal
-    const hexMatch = /^0x([0-9a-fA-F_]+)/i.exec(rest);
-    if (hexMatch) {
-      const val = parseInt(hexMatch[1].replace(/_/g, ''), 16);
-      if (!Number.isFinite(val)) return null;
-      tokens.push({ kind: 'num', value: val });
-      i += hexMatch[0].length;
-      continue;
-    }
-    const binMatch = /^0b([01_]+)/i.exec(rest);
-    if (binMatch) {
-      const val = parseInt(binMatch[1].replace(/_/g, ''), 2);
-      if (!Number.isFinite(val)) return null;
-      tokens.push({ kind: 'num', value: val });
-      i += binMatch[0].length;
-      continue;
-    }
-    const octMatch = /^0o([0-7_]+)/i.exec(rest);
-    if (octMatch) {
-      const val = parseInt(octMatch[1].replace(/_/g, ''), 8);
-      if (!Number.isFinite(val)) return null;
-      tokens.push({ kind: 'num', value: val });
-      i += octMatch[0].length;
-      continue;
+    if (ch === '0' && i + 1 < src.length) {
+      const hexMatch = matchSticky(RE_HEX_STICKY, src, i);
+      if (hexMatch) {
+        const val = parseInt(hexMatch[1].replace(/_/g, ''), 16);
+        if (!Number.isFinite(val)) return null;
+        tokens.push({ kind: 'num', value: val });
+        i += hexMatch[0].length;
+        continue;
+      }
+      const binMatch = matchSticky(RE_BIN_STICKY, src, i);
+      if (binMatch) {
+        const val = parseInt(binMatch[1].replace(/_/g, ''), 2);
+        if (!Number.isFinite(val)) return null;
+        tokens.push({ kind: 'num', value: val });
+        i += binMatch[0].length;
+        continue;
+      }
+      const octMatch = matchSticky(RE_OCT_STICKY, src, i);
+      if (octMatch) {
+        const val = parseInt(octMatch[1].replace(/_/g, ''), 8);
+        if (!Number.isFinite(val)) return null;
+        tokens.push({ kind: 'num', value: val });
+        i += octMatch[0].length;
+        continue;
+      }
     }
 
     // Standard / scientific number (with optional thousands commas `2,800.50` or spaces `4 200.50`, but NOT function comma `gcd(12, 180)`)
-    const numMatch =
-      /^(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:_\d+)*(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/i.exec(
-        rest
-      );
+    const numMatch = matchSticky(RE_NUM_STICKY, src, i);
     if (numMatch) {
       const cleaned = numMatch[0].replace(/[,_ \u00A0\u202F]/g, '');
       const val = Number(cleaned);
@@ -144,9 +157,11 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
       tokens.push({ kind: 'num', value: val });
       i += numMatch[0].length;
       // Optional compact magnitude suffix like 5k, 2.5M when attached directly with NO space (avoiding `5m` = meters or `5b` = bits; allow `k` only if not `km`/`kg`/`kb`/`kph`/`kib`)
-      const afterNum = src.slice(i);
-      if (/^[kM]\b/.test(afterNum) && !/^(?:km|kg|kb|kib|kph|kn|kt)\b/i.test(afterNum)) {
-        const mag = afterNum[0] === 'k' ? 1e3 : 1e6;
+      if (
+        matchSticky(RE_MAG_SUFFIX_STICKY, src, i) &&
+        !matchSticky(RE_MAG_UNIT_BLOCK_STICKY, src, i)
+      ) {
+        const mag = src[i] === 'k' ? 1e3 : 1e6;
         const scaled = val * mag;
         if (!Number.isFinite(scaled)) return null;
         tokens[tokens.length - 1] = { kind: 'num', value: scaled };
@@ -156,12 +171,12 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
     }
 
     // Degree / temperature symbols °C, °F, °
-    if (rest.startsWith('°C') || rest.startsWith('°c')) {
+    if (src.startsWith('°C', i) || src.startsWith('°c', i)) {
       tokens.push({ kind: 'degSym', tempUnit: 'C' });
       i += 2;
       continue;
     }
-    if (rest.startsWith('°F') || rest.startsWith('°f')) {
+    if (src.startsWith('°F', i) || src.startsWith('°f', i)) {
       tokens.push({ kind: 'degSym', tempUnit: 'F' });
       i += 2;
       continue;
@@ -188,8 +203,8 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
       continue;
     }
 
-    if (rest.startsWith('<<') || rest.startsWith('>>') || rest.startsWith('**')) {
-      tokens.push({ kind: 'op', value: rest.slice(0, 2) });
+    if (src.startsWith('<<', i) || src.startsWith('>>', i) || src.startsWith('**', i)) {
+      tokens.push({ kind: 'op', value: src.slice(i, i + 2) });
       i += 2;
       continue;
     }
@@ -235,14 +250,14 @@ function lexExpression(raw: string, defaultCurrency: string): LexToken[] | null 
       continue;
     }
 
-    const areaSuperMatch = /^(?:mm|cm|m|km|in|ft)²/i.exec(rest);
+    const areaSuperMatch = matchSticky(RE_AREA_SUPER_STICKY, src, i);
     if (areaSuperMatch) {
       tokens.push({ kind: 'ident', value: areaSuperMatch[0] });
       i += areaSuperMatch[0].length;
       continue;
     }
 
-    const wordMatch = /^[A-Za-z_\u03C0\u03C4\u03C6][A-Za-z0-9_]*/.exec(rest);
+    const wordMatch = matchSticky(RE_WORD_STICKY, src, i);
     if (wordMatch) {
       tokens.push({ kind: 'ident', value: wordMatch[0] });
       i += wordMatch[0].length;

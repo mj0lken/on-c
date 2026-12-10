@@ -108,6 +108,22 @@ export function isCharCommand(raw: string): boolean {
 const HIGHLIGHT_CACHE = new Map<string, HighlightSpan[]>();
 const MAX_HIGHLIGHT_CACHE = 512;
 
+const RE_WS_STICKY = /\s+/y;
+const RE_BASE_STICKY = /(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+)/iy;
+const RE_NUM_STICKY =
+  /(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:_\d+)*(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/iy;
+const RE_MULTI_WORD_UNIT_STICKY =
+  /(?:fl\s+oz|fluid\s+ounces?|nautical\s+miles?|metric\s+tons?|sq\s+(?:cm|m|km|in|ft)|square\s+(?:centimet(?:er|re)s?|kilomet(?:er|re)s?|met(?:er|re)s?|inch(?:es)?|feet|foot)|met(?:er|re)s?\s+per\s+second|kilomet(?:er|re)s?\s+per\s+hour|miles?\s+per\s+hour)\b/iy;
+const RE_SPEED_STICKY = /(?:km\/h|m\/s)\b/iy;
+const RE_AREA_SUPER_STICKY = /(?:mm|cm|m|km|in|ft)²/iy;
+const RE_WORD_STICKY = /[A-Za-z_\u03C0\u03C4\u03C6][A-Za-z0-9_]*/y;
+const RE_ASSIGN_EQ_STICKY = /\s*=(?!=)/y;
+
+function matchSticky(re: RegExp, str: string, index: number): RegExpExecArray | null {
+  re.lastIndex = index;
+  return re.exec(str);
+}
+
 /**
  * Produces a lossless array of HighlightSpans whose concatenated text equals `line` exactly.
  */
@@ -176,12 +192,11 @@ export function highlightLine(
   }
 
   while (i < codePart.length) {
-    const rest = codePart.slice(i);
     const ch = codePart[i];
 
     // Whitespace
     if (/\s/.test(ch)) {
-      const ws = /^\s+/.exec(rest)![0];
+      const ws = matchSticky(RE_WS_STICKY, codePart, i)![0];
       pushSpan('text', ws);
       i += ws.length;
       continue;
@@ -190,7 +205,7 @@ export function highlightLine(
     // Multi-char currency symbols (CA$, HK$, CN¥, etc.)
     let matchedCurrSym = '';
     for (const sym of MULTI_CHAR_CURRENCY_SYMBOLS) {
-      if (rest.startsWith(sym)) {
+      if (codePart.startsWith(sym, i)) {
         matchedCurrSym = sym;
         break;
       }
@@ -209,18 +224,17 @@ export function highlightLine(
     }
 
     // Hex / Binary / Octal literals
-    const baseMatch = /^(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+)/i.exec(rest);
-    if (baseMatch) {
-      pushSpan('number', baseMatch[0]);
-      i += baseMatch[0].length;
-      continue;
+    if (ch === '0' && i + 1 < codePart.length) {
+      const baseMatch = matchSticky(RE_BASE_STICKY, codePart, i);
+      if (baseMatch) {
+        pushSpan('number', baseMatch[0]);
+        i += baseMatch[0].length;
+        continue;
+      }
     }
 
     // Decimal / scientific numbers (with optional thousands commas `2,800.50` or spaces `4 200.50`)
-    const numMatch =
-      /^(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?!\d)(?:\.\d+)?|\d+(?:_\d+)*(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/i.exec(
-        rest
-      );
+    const numMatch = matchSticky(RE_NUM_STICKY, codePart, i);
     if (numMatch) {
       pushSpan('number', numMatch[0]);
       i += numMatch[0].length;
@@ -228,8 +242,13 @@ export function highlightLine(
     }
 
     // Degree + temp symbols °C, °F, °
-    if (rest.startsWith('°C') || rest.startsWith('°c') || rest.startsWith('°F') || rest.startsWith('°f')) {
-      pushUnit(rest.slice(0, 2));
+    if (
+      codePart.startsWith('°C', i) ||
+      codePart.startsWith('°c', i) ||
+      codePart.startsWith('°F', i) ||
+      codePart.startsWith('°f', i)
+    ) {
+      pushUnit(codePart.slice(i, i + 2));
       i += 2;
       continue;
     }
@@ -240,8 +259,8 @@ export function highlightLine(
     }
 
     // Multi-char operators
-    if (rest.startsWith('<<') || rest.startsWith('>>') || rest.startsWith('**')) {
-      pushSpan('operator', rest.slice(0, 2));
+    if (codePart.startsWith('<<', i) || codePart.startsWith('>>', i) || codePart.startsWith('**', i)) {
+      pushSpan('operator', codePart.slice(i, i + 2));
       i += 2;
       continue;
     }
@@ -275,10 +294,7 @@ export function highlightLine(
     }
 
     // Multi-word unit phrases (`fl oz`, `sq cm`, `square feet`, `nautical miles`, `metric tons`, `miles per hour`, etc.)
-    const multiWordUnitMatch =
-      /^(?:fl\s+oz|fluid\s+ounces?|nautical\s+miles?|metric\s+tons?|sq\s+(?:cm|m|km|in|ft)|square\s+(?:centimet(?:er|re)s?|kilomet(?:er|re)s?|met(?:er|re)s?|inch(?:es)?|feet|foot)|met(?:er|re)s?\s+per\s+second|kilomet(?:er|re)s?\s+per\s+hour|miles?\s+per\s+hour)\b/i.exec(
-        rest
-      );
+    const multiWordUnitMatch = matchSticky(RE_MULTI_WORD_UNIT_STICKY, codePart, i);
     if (multiWordUnitMatch) {
       const normalizedKey = multiWordUnitMatch[0].replace(/\s+/g, ' ');
       pushSpan('unit', multiWordUnitMatch[0], resolveUnit(normalizedKey)?.category);
@@ -287,7 +303,7 @@ export function highlightLine(
     }
 
     // Identifiers / words (including π, τ, φ, m², km/h)
-    const speedMatch = /^(?:km\/h|m\/s)\b/i.exec(rest);
+    const speedMatch = matchSticky(RE_SPEED_STICKY, codePart, i);
     if (speedMatch) {
       pushUnit(speedMatch[0]);
       i += speedMatch[0].length;
@@ -295,21 +311,20 @@ export function highlightLine(
     }
 
     // Area superscript units (mm², cm², m², km², in², ft²) before general identifiers
-    const areaSuperMatch = /^(?:mm|cm|m|km|in|ft)²/i.exec(rest);
+    const areaSuperMatch = matchSticky(RE_AREA_SUPER_STICKY, codePart, i);
     if (areaSuperMatch) {
       pushUnit(areaSuperMatch[0]);
       i += areaSuperMatch[0].length;
       continue;
     }
 
-    const wordMatch = /^[A-Za-z_\u03C0\u03C4\u03C6][A-Za-z0-9_]*/.exec(rest);
+    const wordMatch = matchSticky(RE_WORD_STICKY, codePart, i);
     if (wordMatch) {
       const word = wordMatch[0];
       const lower = word.toLowerCase();
 
       // Check if assignment target `varName =`
-      const afterWord = codePart.slice(i + word.length);
-      if (/^\s*=(?!=)/.test(afterWord)) {
+      if (matchSticky(RE_ASSIGN_EQ_STICKY, codePart, i + word.length)) {
         pushSpan('variable', word);
       } else if (lower === 'ans' || lower === 'prev') {
         pushSpan('ans', word);

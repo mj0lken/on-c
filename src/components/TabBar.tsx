@@ -18,7 +18,7 @@ interface TabBarProps {
   onFlipToSettings: () => void;
 }
 
-export const TabBar: React.FC<TabBarProps> = ({
+export const TabBar: React.FC<TabBarProps> = React.memo(({
   tabs,
   activeTabId,
   canCloseActiveTab,
@@ -372,4 +372,4 @@ export const TabBar: React.FC<TabBarProps> = ({
       </div>
     </header>
   );
-};
+});

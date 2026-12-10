@@ -1,8 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import '@fontsource/ibm-plex-mono/400.css';
-import '@fontsource/ibm-plex-mono/500.css';
-import '@fontsource/ibm-plex-mono/600.css';
+import './styles/fonts.css';
 import { RootShell } from './RootShell';
 import './styles/app.css';
 import './styles/landing.css';
@@ -113,16 +111,17 @@ if (typeof HTMLElement !== 'undefined' && !Object.hasOwn(HTMLElement.prototype, 
   });
 }
 
-// Conditionally load `Temporal` polyfill before mounting when native `Temporal` is absent
-void (async () => {
-  if (typeof (globalThis as Record<string, unknown>).Temporal === 'undefined') {
-    const mod = await import('temporal-polyfill');
-    (globalThis as Record<string, unknown>).Temporal = mod.Temporal;
-  }
+// Conditionally load `Temporal` polyfill in the background so initial render is never blocked
+if (typeof (globalThis as Record<string, unknown>).Temporal === 'undefined') {
+  void import('temporal-polyfill').then((mod) => {
+    if (typeof (globalThis as Record<string, unknown>).Temporal === 'undefined') {
+      (globalThis as Record<string, unknown>).Temporal = mod.Temporal;
+    }
+  });
+}
 
-  ReactDOM.createRoot(document.getElementById('root')!).render(
-    <React.StrictMode>
-      <RootShell />
-    </React.StrictMode>
-  );
-})();
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <RootShell />
+  </React.StrictMode>
+);

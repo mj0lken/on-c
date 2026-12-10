@@ -14,6 +14,7 @@ import { getArchiveStatusInfo } from '../engine/archive';
 import { formatCheckedAgo, UpdateCheckResult } from '../hooks/useAppUpdater';
 
 interface SettingsBackProps {
+  isOpen?: boolean;
   settings: CalculatorSettings;
   fxState: ExchangeRatesState;
   isRefreshingFx: boolean;
@@ -44,7 +45,8 @@ const FONT_SIZE_OPTIONS: Array<{ value: FontSizeOption; label: string; px: strin
   { value: 'lg', label: 'L', px: '16px' },
 ];
 
-export const SettingsBack: React.FC<SettingsBackProps> = ({
+const SettingsBackInner: React.FC<SettingsBackProps> = ({
+  isOpen = true,
   settings,
   fxState,
   isRefreshingFx,
@@ -82,11 +84,11 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!lastCheckedAt) return;
+    if (!isOpen || !lastCheckedAt) return;
     setNowTick(Date.now());
     const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
     return () => window.clearInterval(id);
-  }, [lastCheckedAt]);
+  }, [isOpen, lastCheckedAt]);
 
   const checkedAgoText = formatCheckedAgo(lastCheckedAt, nowTick);
 
@@ -525,3 +527,24 @@ export const SettingsBack: React.FC<SettingsBackProps> = ({
     </div>
   );
 };
+
+export const SettingsBack = React.memo(SettingsBackInner, (prev, next) => {
+  // While flipped away on the hidden 3D back face, skip re-renders on every sheet keystroke.
+  if (!prev.isOpen && !next.isOpen) return true;
+  return (
+    prev.isOpen === next.isOpen &&
+    prev.settings === next.settings &&
+    prev.fxState === next.fxState &&
+    prev.isRefreshingFx === next.isRefreshingFx &&
+    prev.archivedTabs === next.archivedTabs &&
+    prev.appVersion === next.appVersion &&
+    prev.isTauri === next.isTauri &&
+    prev.updateAvailableVersion === next.updateAvailableVersion &&
+    prev.isCheckingUpdate === next.isCheckingUpdate &&
+    prev.isInstallingUpdate === next.isInstallingUpdate &&
+    prev.lastCheckResult === next.lastCheckResult &&
+    prev.lastCheckedAt === next.lastCheckedAt &&
+    prev.canCheckForUpdates === next.canCheckForUpdates &&
+    prev.toastMessage === next.toastMessage
+  );
+});

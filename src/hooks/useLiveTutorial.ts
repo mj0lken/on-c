@@ -861,8 +861,6 @@ export function useLiveTutorial(
   appRef: RefObject<AppHandle | null>,
   suppressAutoStart = false
 ): LiveTutorialController {
-  const { frames, stepStartIndex } = useMemo(buildTutorialTimeline, []);
-
   const hasVisitorDataOnMount = false;
   const [prefersReducedMotion] = useState<boolean>(() =>
     typeof window !== 'undefined'
@@ -877,6 +875,25 @@ export function useLiveTutorial(
   const [isFinished, setIsFinished] = useState<boolean>(false);
   const [runEpoch, setRunEpoch] = useState<number>(0);
   const [cursor, setCursor] = useState<TourCursorState>(INITIAL_CURSOR_STATE);
+
+  const needsTimeline = !suppressAutoStart || isPlaying;
+  const { frames, stepStartIndex } = useMemo(
+    () =>
+      needsTimeline
+        ? buildTutorialTimeline()
+        : {
+            frames: [] as TimelineFrame[],
+            stepStartIndex: {
+              math: 0,
+              currency: 0,
+              char: 0,
+              units: 0,
+              help: 0,
+              settings: 0,
+            } as Record<TourStepId, number>,
+          },
+    [needsTimeline]
+  );
 
   const frameIdxRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
