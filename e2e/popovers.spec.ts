@@ -653,3 +653,108 @@ test('desktop updater checks on Settings open, swaps version pill on hover, and 
 
   await tauriPage.close();
 });
+
+test('opens scrolled to bottom on long sheets and keeps multi-line hyphenated rows non-overlapping', async ({
+  context,
+}) => {
+  const longPage = await context.newPage();
+  await longPage.setViewportSize({ width: 490, height: 640 });
+
+  const seededRows = [
+    { id: 'r-1', text: '# Long Sheet' },
+    ...Array.from({ length: 24 }, (_, idx) => ({
+      id: `r-fill-${idx}`,
+      text: `${idx + 1} * 10`,
+    })),
+    {
+      id: 'r-hyphen-3line',
+      text: '123456789012345678901234-12345678901234567890-1234567890123',
+    },
+    {
+      id: 'r-video-expr',
+      text: 'ans + ans3 +ans2 23 +234+5445+2456+3456+3456-3422+48467 602.93',
+    },
+    { id: 'r-last', text: '999 + 1' },
+  ];
+
+  await longPage.addInitScript((rows) => {
+    localStorage.setItem(
+      'onc-tabs-v1',
+      JSON.stringify([
+        {
+          id: 'tab-long',
+          shortCode: '#k4m',
+          isCustomTitle: false,
+          title: 'Long Sheet',
+          nextAutoVarIndex: 4,
+          rows,
+        },
+      ])
+    );
+    localStorage.setItem('onc-active-tab-v1', 'tab-long');
+  }, seededRows);
+
+  await longPage.goto('/app');
+  await expect(longPage.locator('.calc-row')).toHaveCount(seededRows.length);
+
+  // 1) Automatically scrolled to the bottom of the sheet on open
+  await expect
+    .poll(async () =>
+      longPage.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>('.sheet-scroller');
+        if (!scroller) return { ok: false, scrollTop: 0, gap: 999 };
+        const gap = scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
+        return { ok: scroller.scrollTop > 0 && gap <= 4, scrollTop: scroller.scrollTop, gap };
+      })
+    )
+    .toMatchObject({ ok: true });
+
+  // 2) Multi-line hyphenated rows expand cleanly with zero overlap and zero internal textarea scroll
+  const geometry = await longPage.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>('.calc-row')];
+    const overlaps: Array<{ index: number; prevBottom: number; nextTop: number }> = [];
+    for (let i = 0; i < rows.length - 1; i++) {
+      const a = rows[i].getBoundingClientRect();
+      const b = rows[i + 1].getBoundingClientRect();
+      if (a.bottom > b.top + 0.5) {
+        overlaps.push({ index: i, prevBottom: a.bottom, nextTop: b.top });
+      }
+    }
+    const checkRow = (idx: number) => {
+      const row = rows[idx];
+      const cell = row.querySelector<HTMLElement>('.expr-cell')!;
+      const ta = row.querySelector<HTMLTextAreaElement>('.expr-input')!;
+      return {
+        rowH: Math.round(row.getBoundingClientRect().height),
+        cellH: Math.round(cell.getBoundingClientRect().height),
+        taScrollH: ta.scrollHeight,
+        taScrollTop: ta.scrollTop,
+      };
+    };
+    return {
+      overlaps,
+      hyphenRow: checkRow(rows.length - 3),
+      videoRow: checkRow(rows.length - 2),
+    };
+  });
+
+  expect(geometry.overlaps).toEqual([]);
+  expect(geometry.hyphenRow.rowH).toBeGreaterThan(45);
+  expect(geometry.hyphenRow.cellH).toBeGreaterThanOrEqual(geometry.hyphenRow.taScrollH - 1);
+  expect(geometry.hyphenRow.taScrollTop).toBe(0);
+  expect(geometry.videoRow.rowH).toBeGreaterThan(45);
+  expect(geometry.videoRow.cellH).toBeGreaterThanOrEqual(geometry.videoRow.taScrollH - 1);
+  expect(geometry.videoRow.taScrollTop).toBe(0);
+
+  // 3) Shortening a multi-line row back to a single line shrinks its height cleanly
+  const hyphenInput = longPage.locator('.calc-row').nth(seededRows.length - 3).locator('.expr-input');
+  await hyphenInput.fill('42');
+  await expect
+    .poll(async () => {
+      const box = await longPage.locator('.calc-row').nth(seededRows.length - 3).boundingBox();
+      return box?.height ?? 999;
+    })
+    .toBeLessThan(36);
+
+  await longPage.close();
+});

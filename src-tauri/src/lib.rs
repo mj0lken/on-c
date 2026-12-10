@@ -4,8 +4,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent, Size,
-    State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent,
+    Size, State, WebviewWindow, WindowEvent,
 };
 
 fn sanitize_export_parts(filename: &str) -> (String, &'static str) {
@@ -352,9 +352,14 @@ fn open_main_window(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     let _ = app.show();
     if let Some(window) = app.get_webview_window("main") {
+        let was_hidden_or_minimized =
+            !window.is_visible().unwrap_or(true) || window.is_minimized().unwrap_or(false);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        if was_hidden_or_minimized {
+            let _ = window.emit("onc://window-opened", ());
+        }
     }
 }
 

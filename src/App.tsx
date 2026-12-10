@@ -465,6 +465,60 @@ export const App = forwardRef<AppHandle, AppProps>(
       [tabs, activeTabId]
     );
 
+    const tauriWindowOpenStateRef = useRef({
+      rowCount: activeTab.rows.length,
+      isFlipped,
+      isHelpOpen,
+    });
+    tauriWindowOpenStateRef.current = {
+      rowCount: activeTab.rows.length,
+      isFlipped,
+      isHelpOpen,
+    };
+
+    useEffect(() => {
+      if (!isTauri) return;
+      const raf = requestAnimationFrame(() => {
+        const { rowCount, isFlipped: flipped, isHelpOpen: helpOpen } =
+          tauriWindowOpenStateRef.current;
+        sheetRef.current?.scrollToBottom();
+        if (!flipped && !helpOpen) {
+          sheetRef.current?.focusRow(Math.max(0, rowCount - 1));
+        }
+      });
+
+      let unlisten: (() => void) | null = null;
+      let disposed = false;
+      void (async () => {
+        try {
+          const { listen } = await import('@tauri-apps/api/event');
+          const off = await listen('onc://window-opened', () => {
+            requestAnimationFrame(() => {
+              const { rowCount, isFlipped: flipped, isHelpOpen: helpOpen } =
+                tauriWindowOpenStateRef.current;
+              sheetRef.current?.scrollToBottom();
+              if (!flipped && !helpOpen) {
+                sheetRef.current?.focusRow(Math.max(0, rowCount - 1));
+              }
+            });
+          });
+          if (disposed) {
+            off();
+          } else {
+            unlisten = off;
+          }
+        } catch {
+          // Ignore when Tauri event API is unavailable
+        }
+      })();
+
+      return () => {
+        disposed = true;
+        cancelAnimationFrame(raf);
+        unlisten?.();
+      };
+    }, [isTauri]);
+
     const evaluatedRows = useMemo(
       () => evaluateSheet(activeTab.rows, settings, fxState.rates),
       [activeTab.rows, settings, fxState.rates]

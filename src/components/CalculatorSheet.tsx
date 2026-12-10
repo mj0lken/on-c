@@ -26,6 +26,7 @@ export interface CalculatorSheetHandle {
   focusCurrentCursor: () => void;
   focusRow: (rowIndex: number, caretPos?: number) => void;
   scrollActiveRowIntoView: () => void;
+  scrollToBottom: () => void;
 }
 
 const SHEET_NAME_SUGGESTIONS = [
@@ -194,6 +195,8 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
   const pendingFocusRef = useRef<{ rowId: string; start: number; end: number } | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
   const rejectedTimerRef = useRef<number | null>(null);
+  const syncingHeightsRef = useRef(false);
+  const userScrolledAwayRef = useRef(false);
 
   const isStarterOnlySheet = rows.length === 1 && rows[0].text.length === 0;
   const divider = useColumnDivider({
@@ -219,15 +222,61 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     scroller.classList.toggle('has-scroll-bottom', hasBottom);
   }, []);
 
+  const scrollToBottom = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    syncScrollFades();
+  }, [syncScrollFades]);
+
+  const syncRowHeights = useCallback(() => {
+    if (syncingHeightsRef.current) return;
+    syncingHeightsRef.current = true;
+    try {
+      for (const ta of inputRefs.current.values()) {
+        if (ta.scrollTop !== 0) {
+          ta.scrollTop = 0;
+        }
+        const cell = ta.parentElement;
+        const hl = cell?.querySelector<HTMLElement>('.expr-highlight-layer');
+        if (!cell || !hl) continue;
+        if (cell.style.minHeight) {
+          cell.style.minHeight = '';
+        }
+        const taH = ta.scrollHeight;
+        const hlH = hl.offsetHeight;
+        const nextMin = taH > hlH ? `${taH}px` : '';
+        if (cell.style.minHeight !== nextMin) {
+          cell.style.minHeight = nextMin;
+        }
+      }
+    } finally {
+      syncingHeightsRef.current = false;
+    }
+  }, []);
+
   useLayoutEffect(() => {
+    syncRowHeights();
     syncScrollFades();
     const widthEl = scrollerRef.current ?? paneRef.current;
     if (widthEl) {
       setSheetWidth(widthEl.clientWidth || 490);
     }
-    const raf = requestAnimationFrame(syncScrollFades);
+    const raf = requestAnimationFrame(() => {
+      syncRowHeights();
+      syncScrollFades();
+    });
     return () => cancelAnimationFrame(raf);
-  }, [rows, evaluatedRows, tabId, syncScrollFades]);
+  }, [
+    rows,
+    evaluatedRows,
+    tabId,
+    divider.liveRatio,
+    settings.fontSize,
+    settings.fontWeight,
+    syncRowHeights,
+    syncScrollFades,
+  ]);
 
   useEffect(() => {
     const pane = paneRef.current;
@@ -236,13 +285,14 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     if (!pane || !scroller || !container || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       setSheetWidth(scroller.clientWidth || pane.clientWidth || 490);
+      syncRowHeights();
       syncScrollFades();
     });
     ro.observe(pane);
     ro.observe(scroller);
     ro.observe(container);
     return () => ro.disconnect();
-  }, [syncScrollFades]);
+  }, [syncRowHeights, syncScrollFades]);
 
   // Apply pending programmatic focus & selection after row split/merge/insert
   useEffect(() => {
@@ -262,13 +312,34 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     }
   }, [rows]);
 
-  // Reset cursor when switching tabs
-  useEffect(() => {
+  // Reset cursor and scroll to bottom on initial open or when switching tabs
+  useLayoutEffect(() => {
+    userScrolledAwayRef.current = false;
     const lastIdx = Math.max(0, rows.length - 1);
     const len = rows[lastIdx]?.text.length ?? 0;
     setFocusedRowIndex(lastIdx);
     cursorRef.current = { rowIndex: lastIdx, start: len, end: len };
-  }, [tabId]);
+    syncRowHeights();
+    scrollToBottom();
+
+    let cancelled = false;
+    const raf = requestAnimationFrame(() => {
+      if (cancelled || userScrolledAwayRef.current) return;
+      syncRowHeights();
+      scrollToBottom();
+    });
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (cancelled || userScrolledAwayRef.current) return;
+        syncRowHeights();
+        scrollToBottom();
+      });
+    }
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [tabId, syncRowHeights, scrollToBottom]);
 
   useImperativeHandle(
     ref,
@@ -312,6 +383,11 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
         const input = inputRefs.current.get(targetRow.id);
         input?.scrollIntoView({ block: 'nearest' });
       },
+      scrollToBottom: () => {
+        userScrolledAwayRef.current = false;
+        syncRowHeights();
+        scrollToBottom();
+      },
       focusRow: (rowIndex: number, caretPos?: number) => {
         const safeRowIdx = Math.min(Math.max(0, rowIndex), rows.length - 1);
         const targetRow = rows[safeRowIdx];
@@ -324,11 +400,17 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
           input.focus({ preventScroll: true });
           input.setSelectionRange(pos, pos);
           setFocusedRowIndex(safeRowIdx);
+          if (safeRowIdx >= rows.length - 1) {
+            userScrolledAwayRef.current = false;
+            scrollToBottom();
+          } else {
+            input.scrollIntoView({ block: 'nearest' });
+          }
           pendingFocusRef.current = null;
         }
       },
     }),
-    [rows, onUpdateRows]
+    [rows, onUpdateRows, scrollToBottom, syncRowHeights]
   );
 
   const syncCursorFromInput = (rowIndex: number, el: HTMLTextAreaElement) => {
@@ -441,7 +523,7 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
     const end = el.selectionEnd ?? 0;
     const currentRow = rows[rowIndex];
 
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (isHelpCommand(currentRow.text)) {
         const cleaned = rows.map((r, i) => (i === rowIndex ? { ...r, text: '' } : r));
@@ -770,7 +852,11 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
         data-tour-target="sheet"
         role="tabpanel"
         aria-labelledby={`tab-${tabId}`}
-        onScroll={syncScrollFades}
+        onScroll={(e) => {
+          syncScrollFades();
+          const el = e.currentTarget;
+          userScrolledAwayRef.current = el.scrollTop + el.clientHeight < el.scrollHeight - 8;
+        }}
         onClick={handleEmptyCanvasClick}
       >
         <div ref={sheetRowsRef} className="sheet-rows" onClick={handleEmptyCanvasClick}>
@@ -820,14 +906,27 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
                   <div className="expr-highlight-layer" aria-hidden="true">
                     {ev && ev.highlights.length > 0 ? (
                       <>
-                        {ev.highlights.map((span, sIdx) => (
-                          <span
-                            key={sIdx}
-                            className={`tok tok-${span.type}${span.category ? ` tok-unit-${span.category}` : ''}`}
-                          >
-                            {span.text}
-                          </span>
-                        ))}
+                        {ev.highlights.map((span, sIdx) => {
+                          const prevChar =
+                            span.text.length >= 2
+                              ? span.text[span.text.length - 2]
+                              : (ev.highlights[sIdx - 1]?.text.slice(-1) ?? '');
+                          const nextChar = ev.highlights[sIdx + 1]?.text[0] ?? '';
+                          const needsHyphenWbr =
+                            span.text.endsWith('-') &&
+                            /[A-Za-z0-9]/.test(prevChar) &&
+                            /[\d√]/.test(nextChar);
+                          return (
+                            <React.Fragment key={sIdx}>
+                              <span
+                                className={`tok tok-${span.type}${span.category ? ` tok-unit-${span.category}` : ''}`}
+                              >
+                                {span.text}
+                              </span>
+                              {needsHyphenWbr ? <wbr /> : null}
+                            </React.Fragment>
+                          );
+                        })}
                         {showTourCaret && <span className="tour-typing-caret" />}
                         {idx === 0 && isBareHeadingPrompt(row.text) && (
                           <span className="tok-placeholder">
@@ -842,7 +941,9 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
                         <span className="tok-placeholder">
                           {isStarterPlaceholder
                             ? 'Type a calculation, /units, /char, or /help…'
-                            : '\u200B'}
+                            : row.text.length > 0
+                              ? `${row.text}\u200B`
+                              : '\u200B'}
                         </span>
                       </>
                     )}
@@ -861,6 +962,11 @@ export const CalculatorSheet = forwardRef<CalculatorSheetHandle, CalculatorSheet
                     autoComplete="off"
                     autoCorrect="off"
                     aria-label={`Line ${idx + 1} expression`}
+                    onScroll={(e) => {
+                      if (e.currentTarget.scrollTop !== 0) {
+                        e.currentTarget.scrollTop = 0;
+                      }
+                    }}
                     onFocus={(e) => {
                       setFocusedRowIndex(idx);
                       syncCursorFromInput(idx, e.currentTarget);

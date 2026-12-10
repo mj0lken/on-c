@@ -404,6 +404,20 @@ describe('on/c Numi evaluation engine', () => {
     expect(migrated[2].isCustomTitle).toBe(false);
     expect(migrated[3].title).toBe('Saved Custom');
     expect(migrated[3].isCustomTitle).toBe(true);
+
+    // Splits any legacy persisted row containing embedded newlines into separate single-line rows
+    const splitNewlines = normalizeLoadedTabs([
+      {
+        id: 'nl',
+        title: 'Multi',
+        nextAutoVarIndex: 2,
+        rows: [{ id: 'r-ml', text: '100 + 200\r\n300 + 400\n500', autoVar: 'ans1' }],
+      },
+    ]);
+    expect(splitNewlines[0].rows).toHaveLength(3);
+    expect(splitNewlines[0].rows[0]).toEqual({ id: 'r-ml', text: '100 + 200', autoVar: 'ans1' });
+    expect(splitNewlines[0].rows[1].text).toBe('300 + 400');
+    expect(splitNewlines[0].rows[2].text).toBe('500');
   });
 
   it('ignores untouched `# ` starter rows for archiving and exports .md, .csv, and aligned text', () => {

@@ -1344,6 +1344,7 @@ progress.loading-spinner:indeterminate {
 
 .calc-row {
   position: relative;
+  flex-shrink: 0;
   min-height: var(--editor-row-height);
   display: flex;
   align-items: flex-start;
@@ -1424,7 +1425,7 @@ progress.loading-spinner:indeterminate {
   padding-left: 22px;
   padding-right: 12px;
   display: grid;
-  align-items: start;
+  align-items: stretch;
 }
 
 .calc-row.is-heading-row .expr-cell,
@@ -1466,6 +1467,7 @@ progress.loading-spinner:indeterminate {
 
 .expr-highlight-layer {
   position: relative;
+  align-self: start;
   overflow: hidden;
   pointer-events: none;
   color: var(--text-primary);

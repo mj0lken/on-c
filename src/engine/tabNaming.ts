@@ -147,10 +147,31 @@ export function normalizeLoadedTabs(
         ? tab.shortCode
         : generateUniqueShortCode([...normalized, ...tabs], archivedTabs);
 
-    const nextTitle = resolveTabTitle(tab.rows, shortCode, tab.title, hasExplicitCustom);
+    const sanitizedRows: SheetRow[] = [];
+    for (const row of tab.rows) {
+      const rawText = typeof row.text === 'string' ? row.text : '';
+      if (rawText.includes('\n') || rawText.includes('\r')) {
+        const parts = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+        parts.forEach((part, partIdx) => {
+          if (partIdx === 0) {
+            sanitizedRows.push({ ...row, text: part });
+          } else {
+            sanitizedRows.push({
+              id: `${row.id}-ln-${partIdx}`,
+              text: part,
+            });
+          }
+        });
+      } else {
+        sanitizedRows.push(row);
+      }
+    }
+    const safeRows = sanitizedRows.length > 0 ? sanitizedRows : tab.rows;
+    const nextTitle = resolveTabTitle(safeRows, shortCode, tab.title, hasExplicitCustom);
 
     normalized.push({
       ...tab,
+      rows: safeRows,
       shortCode,
       isCustomTitle: hasExplicitCustom,
       title: nextTitle,

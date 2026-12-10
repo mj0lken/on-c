@@ -129,6 +129,15 @@ export const LandingPage: React.FC = () => {
 
   const tutorial = useLiveTutorial(appRef, isAppMode);
 
+  // When landing directly on `/app`, scroll to the bottom and focus the last row immediately
+  useEffect(() => {
+    if (!isAppMode) return;
+    const raf = requestAnimationFrame(() => {
+      appRef.current?.focusLastRow();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   // Sync browser Back / Forward navigation between `/` and `/app` smoothly without remounting `<App />`
   useEffect(() => {
     const onPopState = () => {
