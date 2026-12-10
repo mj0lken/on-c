@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { defineConfig, Plugin } from 'vite';
+import { defineConfig, Plugin, searchForWorkspaceRoot } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const host = process.env.TAURI_DEV_HOST;
@@ -74,8 +74,10 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     fs: {
-      // Allow serving workspaces whose directory names contain characters like ':' on macOS
-      strict: false,
+      // Enforce strict workspace confinement and scope serving to the workspace root.
+      // Note: Vite rejects paths containing ':' in strict mode; use a checkout path without ':'.
+      strict: true,
+      allow: [searchForWorkspaceRoot(process.cwd())],
     },
     host: host || false,
     hmr: host
