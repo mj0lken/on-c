@@ -1540,6 +1540,68 @@ progress.loading-spinner:indeterminate {
   caret-color: var(--accent);
 }
 
+.expr-input::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.sheet-selection-sink {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 2px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  resize: none;
+  z-index: -1;
+}
+
+.sheet-pane.has-multi-selection .expr-input {
+  caret-color: transparent;
+}
+
+.sheet-pane.has-multi-selection .expr-input::selection {
+  background: transparent;
+}
+
+.sheet-pane.has-multi-selection .calc-row.is-focused:not(.is-separator-row) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.expr-sel-run {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.expr-sel-eol-mark {
+  display: inline;
+  position: relative;
+}
+
+.expr-sel-eol-mark::after {
+  content: '\2002';
+  position: absolute;
+  left: 0;
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.result-group.is-multi-selected .result-chip {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.calc-row.is-separator-row.is-multi-selected {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
 /* Syntax Token Palette */
 .tok-placeholder {
   color: var(--text-muted);

@@ -6,19 +6,26 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { CalculatorSettings, EvaluatedRow, FontSizeOption, SheetRow } from '../types';
+import type {
+  CalculatorSettings,
+  EvaluatedRow,
+  FontSizeOption,
+  HighlightSpan,
+  SheetRow,
+} from '../types';
 import { formatCompactCalcValue } from '../engine/evaluator';
 import { DEFAULT_ANSWER_COL_RATIO } from '../engine/storage';
 import { isBareHeadingPrompt } from '../engine/tabNaming';
 import { isCharCommand, isHelpCommand, isUnitsCommand } from '../engine/tokenizer';
 import { autoSpaceExpression, buildAnswerInsertText } from '../engine/autoSpace';
 import { useColumnDivider } from '../hooks/useColumnDivider';
-
-interface CursorState {
-  rowIndex: number;
-  start: number;
-  end: number;
-}
+import { type SheetCursorState, useMultiRowSelection } from '../hooks/useMultiRowSelection';
+import {
+  getRowSelectionBounds,
+  isRowAnswerSelected,
+  ONC_ROWS_CLIPBOARD_MIME,
+  splitHighlightSpans,
+} from '../utils/sheetSelection';
 
 export interface CalculatorSheetHandle {
   insertAtCursor: (snippet: string, options?: { padToken?: boolean }) => void;
@@ -62,6 +69,74 @@ interface CalculatorSheetProps {
 
 function makeRowId(): string {
   return `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function renderHighlightedTokens(
+  highlights: HighlightSpan[],
+  selStart: number | null,
+  selEnd: number | null,
+  selIncludeNewline: boolean
+): React.ReactNode {
+  const pieces = splitHighlightSpans(highlights, selStart, selEnd);
+  const renderPiece = (piece: (typeof pieces)[number], pIdx: number) => {
+    const origSpan = highlights[piece.originalSpanIndex];
+    const prevChar =
+      origSpan.text.length >= 2
+        ? origSpan.text[origSpan.text.length - 2]
+        : (highlights[piece.originalSpanIndex - 1]?.text.slice(-1) ?? '');
+    const nextChar = highlights[piece.originalSpanIndex + 1]?.text[0] ?? '';
+    const needsHyphenWbr =
+      piece.endsOriginalSpan &&
+      origSpan.text.endsWith('-') &&
+      /[A-Za-z0-9]/.test(prevChar) &&
+      /[\d√]/.test(nextChar);
+    return (
+      <React.Fragment key={pIdx}>
+        <span
+          data-expr-text="true"
+          className={`tok tok-${piece.type}${piece.category ? ` tok-unit-${piece.category}` : ''}`}
+        >
+          {piece.text}
+        </span>
+        {needsHyphenWbr ? <wbr /> : null}
+      </React.Fragment>
+    );
+  };
+
+  if (selStart === null || selEnd === null) {
+    return pieces.map((piece, pIdx) => renderPiece(piece, pIdx));
+  }
+
+  const beforePieces: Array<{ piece: (typeof pieces)[number]; pIdx: number }> = [];
+  const selectedPieces: Array<{ piece: (typeof pieces)[number]; pIdx: number }> = [];
+  const afterPieces: Array<{ piece: (typeof pieces)[number]; pIdx: number }> = [];
+
+  let seenSelected = false;
+  for (let pIdx = 0; pIdx < pieces.length; pIdx++) {
+    const piece = pieces[pIdx];
+    if (piece.selected) {
+      seenSelected = true;
+      selectedPieces.push({ piece, pIdx });
+    } else if (!seenSelected) {
+      beforePieces.push({ piece, pIdx });
+    } else {
+      afterPieces.push({ piece, pIdx });
+    }
+  }
+
+  return (
+    <>
+      {beforePieces.map(({ piece, pIdx }) => renderPiece(piece, pIdx))}
+      {selectedPieces.length > 0 ? (
+        <span className="expr-sel-run">
+          {selectedPieces.map(({ piece, pIdx }) => renderPiece(piece, pIdx))}
+        </span>
+      ) : selIncludeNewline ? (
+        <span className="expr-sel-eol-mark" />
+      ) : null}
+      {afterPieces.map(({ piece, pIdx }) => renderPiece(piece, pIdx))}
+    </>
+  );
 }
 
 const CHAR_ADVANCE_BY_FONT_SIZE: Record<FontSizeOption, number> = {
@@ -205,15 +280,16 @@ export function CalculatorSheet({
   const [sheetWidth, setSheetWidth] = useState<number>(490);
   const [liveStatus, setLiveStatus] = useState<string>('');
 
-  const cursorRef = useRef<CursorState>({
+  const cursorRef = useRef<SheetCursorState>({
     rowIndex: Math.max(0, rows.length - 1),
     start: rows[rows.length - 1]?.text.length ?? 0,
     end: rows[rows.length - 1]?.text.length ?? 0,
   });
-  const insertionTargetRef = useRef<CursorState>(cursorRef.current);
+  const insertionTargetRef = useRef<SheetCursorState>(cursorRef.current);
   const tabTraversalDirRef = useRef<'backward' | 'forward' | null>(null);
 
   const inputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+  const rowElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const paneRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const sheetRowsRef = useRef<HTMLDivElement>(null);
@@ -233,6 +309,25 @@ export function CalculatorSheet({
     ratio: settings.answerColRatio ?? DEFAULT_ANSWER_COL_RATIO,
     disabled: isStarterOnlySheet,
     onCommitRatio: onChangeAnswerColRatio,
+  });
+
+  const selection = useMultiRowSelection({
+    tabId,
+    rows,
+    evaluatedRows,
+    defaultCurrency,
+    paneRef,
+    scrollerRef,
+    inputRefs,
+    rowElRefs,
+    cursorRef,
+    insertionTargetRef,
+    pendingFocusRef,
+    makeRowId,
+    setFocusedRowIndex,
+    onUpdateRows,
+    onNotify,
+    onLiveStatus: setLiveStatus,
   });
 
   useEffect(() => {
@@ -461,6 +556,7 @@ export function CalculatorSheet({
     ref,
     () => ({
       insertAtCursor: (snippet: string, options?: { padToken?: boolean }) => {
+        if (selection.replaceIfActive(snippet)) return;
         const safeRowIdx = Math.min(Math.max(0, cursorRef.current.rowIndex), rows.length - 1);
         const targetRow = rows[safeRowIdx];
         if (!targetRow) return;
@@ -482,6 +578,7 @@ export function CalculatorSheet({
         onUpdateRows(nextRows, undefined, true);
       },
       focusCurrentCursor: () => {
+        selection.clearSelection();
         const safeRowIdx = Math.min(Math.max(0, cursorRef.current.rowIndex), rows.length - 1);
         const targetRow = rows[safeRowIdx];
         if (!targetRow) return;
@@ -506,6 +603,7 @@ export function CalculatorSheet({
         scrollToBottom();
       },
       focusRow: (rowIndex: number, caretPos?: number) => {
+        selection.clearSelection();
         const safeRowIdx = Math.min(Math.max(0, rowIndex), rows.length - 1);
         const targetRow = rows[safeRowIdx];
         if (!targetRow) return;
@@ -527,7 +625,7 @@ export function CalculatorSheet({
         }
       },
     }),
-    [rows, onUpdateRows, scrollToBottom, syncRowHeights]
+    [rows, onUpdateRows, scrollToBottom, syncRowHeights, selection]
   );
 
   const syncCursorFromInput = (rowIndex: number, el: HTMLTextAreaElement) => {
@@ -601,8 +699,9 @@ export function CalculatorSheet({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>, rowIndex: number) => {
-    const text = e.clipboardData.getData('text/plain');
-    if (!text.includes('\n')) return; // Let single-line paste run natively
+    const internalText = e.clipboardData.getData(ONC_ROWS_CLIPBOARD_MIME);
+    const text = internalText || e.clipboardData.getData('text/plain');
+    if (!internalText && !text.includes('\n')) return; // Let single-line external paste run natively
 
     e.preventDefault();
     const el = e.currentTarget;
@@ -643,6 +742,15 @@ export function CalculatorSheet({
     const start = el.selectionStart ?? 0;
     const end = el.selectionEnd ?? 0;
     const currentRow = rows[rowIndex];
+    const approxLineHeightPx =
+      settings.fontSize === 'sm' ? 19 : settings.fontSize === 'lg' ? 24 : 21;
+    const isWrappedRow =
+      (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+      el.clientHeight > (parseFloat(getComputedStyle(el).lineHeight) || approxLineHeightPx) * 1.6;
+
+    if (selection.handleRowKeyDown(e, rowIndex, isWrappedRow)) {
+      return;
+    }
 
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -761,12 +869,9 @@ export function CalculatorSheet({
       return;
     }
 
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      const approxLineHeightPx =
-        settings.fontSize === 'sm' ? 19 : settings.fontSize === 'lg' ? 24 : 21;
-      const lineHeightPx = parseFloat(getComputedStyle(el).lineHeight) || approxLineHeightPx;
-      const isWrappedRow = el.clientHeight > lineHeightPx * 1.6;
+    const hasNoNavMod = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
 
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && hasNoNavMod) {
       if (e.key === 'ArrowUp' && rowIndex > 0 && (!isWrappedRow || (start === 0 && end === 0))) {
         e.preventDefault();
         const target = rows[rowIndex - 1];
@@ -802,7 +907,7 @@ export function CalculatorSheet({
       }
     }
 
-    if (e.key === 'ArrowLeft' && start === 0 && end === 0 && rowIndex > 0) {
+    if (e.key === 'ArrowLeft' && hasNoNavMod && start === 0 && end === 0 && rowIndex > 0) {
       e.preventDefault();
       const target = rows[rowIndex - 1];
       const pos = target.text.length;
@@ -818,6 +923,7 @@ export function CalculatorSheet({
 
     if (
       e.key === 'ArrowRight' &&
+      hasNoNavMod &&
       start === currentRow.text.length &&
       end === currentRow.text.length &&
       rowIndex < rows.length - 1
@@ -923,7 +1029,9 @@ export function CalculatorSheet({
   };
 
   const handleEmptyCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (selection.consumePostDragClick()) return;
     if (e.target !== e.currentTarget) return;
+    selection.clearSelection();
     const lastIdx = rows.length - 1;
     const lastRow = rows[lastIdx];
     if (!lastRow) return;
@@ -976,21 +1084,30 @@ export function CalculatorSheet({
     else inputRefs.current.delete(rowId);
   }, []);
 
-  const stableOnRowFocus = useCallback((rowIndex: number, el: HTMLTextAreaElement) => {
-    setFocusedRowIndex(rowIndex);
-    const nextCursor = {
-      rowIndex,
-      start: el.selectionStart ?? el.value.length,
-      end: el.selectionEnd ?? el.value.length,
-    };
-    cursorRef.current = nextCursor;
-    if (
-      tabTraversalDirRef.current !== 'backward' ||
-      rowIndex >= insertionTargetRef.current.rowIndex
-    ) {
-      insertionTargetRef.current = nextCursor;
-    }
+  const registerRowElRef = useCallback((rowId: string, el: HTMLDivElement | null) => {
+    if (el) rowElRefs.current.set(rowId, el);
+    else rowElRefs.current.delete(rowId);
   }, []);
+
+  const stableOnRowFocus = useCallback(
+    (rowIndex: number, el: HTMLTextAreaElement) => {
+      if (selection.bounceRowFocusToSinkIfNeeded()) return;
+      setFocusedRowIndex(rowIndex);
+      const nextCursor = {
+        rowIndex,
+        start: el.selectionStart ?? el.value.length,
+        end: el.selectionEnd ?? el.value.length,
+      };
+      cursorRef.current = nextCursor;
+      if (
+        tabTraversalDirRef.current !== 'backward' ||
+        rowIndex >= insertionTargetRef.current.rowIndex
+      ) {
+        insertionTargetRef.current = nextCursor;
+      }
+    },
+    [selection.bounceRowFocusToSinkIfNeeded]
+  );
 
   const stableOnCursorSync = useCallback((rowIndex: number, el: HTMLTextAreaElement) => {
     const nextCursor = {
@@ -1028,13 +1145,17 @@ export function CalculatorSheet({
     []
   );
 
-  const stableOnSeparatorClick = useCallback((rowId: string, textLen: number) => {
-    const input = inputRefs.current.get(rowId);
-    if (input) {
-      input.focus();
-      input.setSelectionRange(textLen, textLen);
-    }
-  }, []);
+  const stableOnSeparatorClick = useCallback(
+    (rowId: string, textLen: number) => {
+      if (selection.isBlockingSeparatorClick()) return;
+      const input = inputRefs.current.get(rowId);
+      if (input) {
+        input.focus();
+        input.setSelectionRange(textLen, textLen);
+      }
+    },
+    [selection.isBlockingSeparatorClick]
+  );
 
   const stableOnCommandChipClick = useCallback((rowIndex: number) => {
     const cur = latestHandlersRef.current;
@@ -1079,6 +1200,7 @@ export function CalculatorSheet({
       aria-labelledby={`tab-${tabId}`}
       className={[
         'sheet-pane',
+        selection.hasMultiSelection ? 'has-multi-selection' : '',
         divider.isDragging ? 'is-resizing-cols' : '',
         divider.isNear ? 'is-near-divider' : '',
       ]
@@ -1101,6 +1223,18 @@ export function CalculatorSheet({
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {liveStatus}
       </div>
+      <textarea
+        ref={selection.selectionSinkRef}
+        className="sheet-selection-sink"
+        aria-hidden="true"
+        tabIndex={-1}
+        readOnly={false}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        {...selection.sinkProps}
+      />
       {!isStarterOnlySheet && (
         <div
           className={`sheet-col-divider ${divider.isDragging ? 'is-dragging' : ''}`}
@@ -1122,6 +1256,7 @@ export function CalculatorSheet({
         ref={scrollerRef}
         className="sheet-scroller"
         data-tour-target="sheet"
+        onMouseDown={selection.onSheetMouseDown}
         onScroll={(e) => {
           syncScrollFades();
           const el = e.currentTarget;
@@ -1130,35 +1265,44 @@ export function CalculatorSheet({
         onClick={handleEmptyCanvasClick}
       >
         <div ref={sheetRowsRef} className="sheet-rows" onClick={handleEmptyCanvasClick}>
-          {rows.map((row, idx) => (
-            <SheetRowItem
-              key={row.id}
-              rowId={row.id}
-              rowIndex={idx}
-              text={row.text}
-              tabId={tabId}
-              ev={evaluatedRows[idx]}
-              isFocused={focusedRowIndex === idx}
-              getCanReference={getCanReference}
-              isStarterPlaceholder={idx === 0 && rows.length === 1 && row.text.length === 0}
-              isRejected={rejectedRowId === row.id}
-              isCopied={copiedRowId === row.id}
-              showTourCaret={tourTypingRowId === row.id}
-              sheetWidth={sheetWidth}
-              answerColRatio={divider.liveRatio}
-              settings={settings}
-              registerInputRef={registerInputRef}
-              onRowFocus={stableOnRowFocus}
-              onCursorSync={stableOnCursorSync}
-              onTextChange={stableOnTextChange}
-              onKeyDown={stableOnKeyDown}
-              onPaste={stableOnPaste}
-              onSeparatorClick={stableOnSeparatorClick}
-              onCommandChipClick={stableOnCommandChipClick}
-              onAnswerClick={stableOnAnswerClick}
-              onCopyClick={stableOnCopyClick}
-            />
-          ))}
+          {rows.map((row, idx) => {
+            const selBounds = getRowSelectionBounds(selection.multiSelection, idx, row.text.length);
+            const isAnswerSelected = isRowAnswerSelected(selBounds, row.text, evaluatedRows[idx]);
+            return (
+              <SheetRowItem
+                key={row.id}
+                rowId={row.id}
+                rowIndex={idx}
+                text={row.text}
+                tabId={tabId}
+                ev={evaluatedRows[idx]}
+                isFocused={focusedRowIndex === idx}
+                selStart={selBounds ? selBounds.start : null}
+                selEnd={selBounds ? selBounds.end : null}
+                selIncludeNewline={selBounds ? selBounds.includeNewline : false}
+                isAnswerSelected={isAnswerSelected}
+                getCanReference={getCanReference}
+                isStarterPlaceholder={idx === 0 && rows.length === 1 && row.text.length === 0}
+                isRejected={rejectedRowId === row.id}
+                isCopied={copiedRowId === row.id}
+                showTourCaret={tourTypingRowId === row.id}
+                sheetWidth={sheetWidth}
+                answerColRatio={divider.liveRatio}
+                settings={settings}
+                registerInputRef={registerInputRef}
+                registerRowElRef={registerRowElRef}
+                onRowFocus={stableOnRowFocus}
+                onCursorSync={stableOnCursorSync}
+                onTextChange={stableOnTextChange}
+                onKeyDown={stableOnKeyDown}
+                onPaste={stableOnPaste}
+                onSeparatorClick={stableOnSeparatorClick}
+                onCommandChipClick={stableOnCommandChipClick}
+                onAnswerClick={stableOnAnswerClick}
+                onCopyClick={stableOnCopyClick}
+              />
+            );
+          })}
         </div>
       </div>
     </div>
@@ -1172,6 +1316,10 @@ interface SheetRowItemProps {
   tabId: string;
   ev: EvaluatedRow | undefined;
   isFocused: boolean;
+  selStart: number | null;
+  selEnd: number | null;
+  selIncludeNewline: boolean;
+  isAnswerSelected: boolean;
   getCanReference: (rowIndex: number) => boolean;
   isStarterPlaceholder: boolean;
   isRejected: boolean;
@@ -1181,6 +1329,7 @@ interface SheetRowItemProps {
   answerColRatio: number;
   settings: CalculatorSettings;
   registerInputRef: (rowId: string, el: HTMLTextAreaElement | null) => void;
+  registerRowElRef: (rowId: string, el: HTMLDivElement | null) => void;
   onRowFocus: (rowIndex: number, el: HTMLTextAreaElement) => void;
   onCursorSync: (rowIndex: number, el: HTMLTextAreaElement) => void;
   onTextChange: (rowIndex: number, value: string, el: HTMLTextAreaElement) => void;
@@ -1240,6 +1389,10 @@ function areSheetRowPropsEqual(prev: SheetRowItemProps, next: SheetRowItemProps)
     prev.text === next.text &&
     prev.tabId === next.tabId &&
     prev.isFocused === next.isFocused &&
+    prev.selStart === next.selStart &&
+    prev.selEnd === next.selEnd &&
+    prev.selIncludeNewline === next.selIncludeNewline &&
+    prev.isAnswerSelected === next.isAnswerSelected &&
     prev.getCanReference === next.getCanReference &&
     prev.isStarterPlaceholder === next.isStarterPlaceholder &&
     prev.isRejected === next.isRejected &&
@@ -1253,6 +1406,7 @@ function areSheetRowPropsEqual(prev: SheetRowItemProps, next: SheetRowItemProps)
     prev.settings.accessibilityMode === next.settings.accessibilityMode &&
     areEvaluatedRowsEqual(prev.ev, next.ev) &&
     prev.registerInputRef === next.registerInputRef &&
+    prev.registerRowElRef === next.registerRowElRef &&
     prev.onRowFocus === next.onRowFocus &&
     prev.onCursorSync === next.onCursorSync &&
     prev.onTextChange === next.onTextChange &&
@@ -1272,6 +1426,10 @@ const SheetRowItem = React.memo(function SheetRowItem({
   tabId,
   ev,
   isFocused,
+  selStart,
+  selEnd,
+  selIncludeNewline,
+  isAnswerSelected,
   getCanReference,
   isStarterPlaceholder,
   isRejected,
@@ -1281,6 +1439,7 @@ const SheetRowItem = React.memo(function SheetRowItem({
   answerColRatio,
   settings,
   registerInputRef,
+  registerRowElRef,
   onRowFocus,
   onCursorSync,
   onTextChange,
@@ -1293,6 +1452,7 @@ const SheetRowItem = React.memo(function SheetRowItem({
 }: SheetRowItemProps) {
   const isSeparator = ev?.kind === 'separator';
   const isHeading = ev?.kind === 'heading';
+  const isMultiSelected = selStart !== null && selEnd !== null;
   const resultLayout =
     ev?.formatted && ev.kind !== 'command'
       ? computeResultDisplay(ev, sheetWidth, answerColRatio, settings)
@@ -1303,6 +1463,13 @@ const SheetRowItem = React.memo(function SheetRowItem({
       registerInputRef(rowId, el);
     },
     [registerInputRef, rowId]
+  );
+
+  const handleRowElRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      registerRowElRef(rowId, el);
+    },
+    [registerRowElRef, rowId]
   );
 
   const updateResultChipTitle = (btn: HTMLButtonElement) => {
@@ -1317,10 +1484,12 @@ const SheetRowItem = React.memo(function SheetRowItem({
 
   return (
     <div
+      ref={handleRowElRef}
       data-tour-row={rowId}
       className={[
         'calc-row',
         isFocused || showTourCaret ? 'is-focused' : '',
+        isMultiSelected ? 'is-multi-selected' : '',
         isSeparator ? 'is-separator-row' : '',
         isHeading ? 'is-heading-row' : '',
         isStarterPlaceholder ? 'is-starter-row' : '',
@@ -1341,25 +1510,7 @@ const SheetRowItem = React.memo(function SheetRowItem({
         <div className="expr-highlight-layer" aria-hidden="true">
           {ev && ev.highlights.length > 0 ? (
             <>
-              {ev.highlights.map((span, sIdx) => {
-                const prevChar =
-                  span.text.length >= 2
-                    ? span.text[span.text.length - 2]
-                    : (ev.highlights[sIdx - 1]?.text.slice(-1) ?? '');
-                const nextChar = ev.highlights[sIdx + 1]?.text[0] ?? '';
-                const needsHyphenWbr =
-                  span.text.endsWith('-') && /[A-Za-z0-9]/.test(prevChar) && /[\d√]/.test(nextChar);
-                return (
-                  <React.Fragment key={sIdx}>
-                    <span
-                      className={`tok tok-${span.type}${span.category ? ` tok-unit-${span.category}` : ''}`}
-                    >
-                      {span.text}
-                    </span>
-                    {needsHyphenWbr ? <wbr /> : null}
-                  </React.Fragment>
-                );
-              })}
+              {renderHighlightedTokens(ev.highlights, selStart, selEnd, selIncludeNewline)}
               {showTourCaret && <span className="tour-typing-caret" />}
               {rowIndex === 0 && isBareHeadingPrompt(text) && (
                 <span className="tok-placeholder">
@@ -1371,13 +1522,34 @@ const SheetRowItem = React.memo(function SheetRowItem({
           ) : (
             <>
               {showTourCaret && <span className="tour-typing-caret" />}
-              <span className="tok-placeholder">
-                {isStarterPlaceholder
-                  ? 'Type a calculation, /units, /char, or /help…'
-                  : text.length > 0
-                    ? `${text}\u200B`
-                    : '\u200B'}
-              </span>
+              {isMultiSelected && text.length > 0 ? (
+                <>
+                  {selStart > 0 && <span data-expr-text="true">{text.slice(0, selStart)}</span>}
+                  {selEnd > selStart ? (
+                    <span className="expr-sel-run">
+                      <span data-expr-text="true">{text.slice(selStart, selEnd)}</span>
+                    </span>
+                  ) : selIncludeNewline ? (
+                    <span className="expr-sel-eol-mark" />
+                  ) : null}
+                  {selEnd < text.length && <span data-expr-text="true">{text.slice(selEnd)}</span>}
+                </>
+              ) : isMultiSelected && text.length === 0 && selIncludeNewline ? (
+                <span className="expr-sel-run">{'\u2002'}</span>
+              ) : (
+                <span className="tok-placeholder">
+                  {isStarterPlaceholder ? (
+                    'Type a calculation, /units, /char, or /help…'
+                  ) : text.length > 0 ? (
+                    <>
+                      <span data-expr-text="true">{text}</span>
+                      {'\u200B'}
+                    </>
+                  ) : (
+                    '\u200B'
+                  )}
+                </span>
+              )}
             </>
           )}
         </div>
@@ -1394,6 +1566,7 @@ const SheetRowItem = React.memo(function SheetRowItem({
           aria-label={`Line ${rowIndex + 1} expression`}
           aria-invalid={ev?.refError ? true : undefined}
           aria-describedby={ev?.refError ? `ref-err-${rowId}` : undefined}
+          onDragStart={(e) => e.preventDefault()}
           onScroll={(e) => {
             if (e.currentTarget.scrollTop !== 0) {
               e.currentTarget.scrollTop = 0;
@@ -1436,6 +1609,7 @@ const SheetRowItem = React.memo(function SheetRowItem({
             <div
               className={[
                 'result-group',
+                isAnswerSelected ? 'is-multi-selected' : '',
                 isRejected ? 'is-rejected' : '',
                 isCopied ? 'is-copied' : '',
                 resultLayout.isOverflowing ? 'is-overflowing' : '',
